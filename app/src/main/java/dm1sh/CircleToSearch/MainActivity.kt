@@ -63,6 +63,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** Opens MainActivity directly on the settings screen. */
+        const val EXTRA_OPEN_SETTINGS = "dm1sh.CircleToSearch.EXTRA_OPEN_SETTINGS"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch(Dispatchers.IO) {
@@ -83,7 +88,15 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    var currentScreen by remember { mutableStateOf("home") }
+                    var currentScreen by remember {
+                        mutableStateOf(
+                            if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) {
+                                "settings"
+                            } else {
+                                "home"
+                            },
+                        )
+                    }
                     androidx.compose.animation.Crossfade(targetState = currentScreen) { screen ->
                         when (screen) {
                             "settings" -> dm1sh.CircleToSearch.ui.FullSettingsScreen(onBack = { currentScreen = "home" })

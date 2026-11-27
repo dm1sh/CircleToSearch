@@ -24,7 +24,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dm1sh.CircleToSearch.data.SearchEngine
 import dm1sh.CircleToSearch.data.SmartChipPreferences
 import dm1sh.CircleToSearch.utils.UIPreferences
 
@@ -55,15 +53,8 @@ fun FullSettingsScreen(onBack: () -> Unit) {
 
     var screen by remember { mutableStateOf(FullSettingsRoute.Root) }
 
-    // Same ordering logic as the sheet, so both entries show one consistent order.
-    val engineOrder = remember {
-        val preferred = uiPreferences.getSearchEngineOrder()?.split(",") ?: emptyList()
-        val all = SearchEngine.values()
-        val ordered = preferred.mapNotNull { name -> all.find { it.name == name } }
-            .toMutableList()
-        all.forEach { engine -> if (engine !in ordered) ordered.add(engine) }
-        mutableStateListOf(*ordered.toTypedArray())
-    }
+    // Same ordering state (and persistence) as the settings sheet.
+    val engineOrder = rememberEngineOrder(uiPreferences)
 
     when (screen) {
         FullSettingsRoute.Root -> Scaffold(

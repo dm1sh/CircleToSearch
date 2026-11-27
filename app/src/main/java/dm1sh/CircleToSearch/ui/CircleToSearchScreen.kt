@@ -342,6 +342,8 @@ fun CircleToSearchScreen(
     onExitCopyMode: () -> Unit = {},
     onTranslate: () -> Unit = {},
     onOpenCamera: (() -> Unit)? = null,
+    /** Opens the app's full settings screen; the overlay stays alive behind it. */
+    onOpenSettings: (() -> Unit)? = null,
     onTextAnalysisUpdate: (
         Bitmap?,
         List<dm1sh.CircleToSearch.ui.components.TextNode>,
@@ -1610,6 +1612,20 @@ fun CircleToSearchScreen(
                             }
                         }
 
+                        // Name the engine that failed instead of leaving a blank tab behind.
+                        val failedEngines = searchEngines.filter { !preloadedUrls.containsKey(it) }
+                        if (failedEngines.isNotEmpty()) {
+                            android.util.Log.w(
+                                "CircleToSearch",
+                                "Image search unavailable for ${failedEngines.joinToString { it.displayName }}",
+                            )
+                            android.widget.Toast.makeText(
+                                context,
+                                "${failedEngines.joinToString { it.displayName }} could not search this image",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+
                         if (preloadedUrls.isEmpty()) {
                             // Nothing could be uploaded: hand the picture to Google Lens through
                             // the system share sheet so the user still gets a search.
@@ -2084,6 +2100,18 @@ fun CircleToSearchScreen(
                                         showMenu = false
                                     }
                                 )
+                            if (onOpenSettings != null) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Settings") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Settings, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onOpenSettings()
+                                    }
+                                )
+                            }
                         }
                     }
                 }

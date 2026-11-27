@@ -55,31 +55,7 @@ fun SettingsScreen(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     
-    val initialOrderString = uiPreferences.getSearchEngineOrder()
-    val allEngines = SearchEngine.values()
-    
-    // Parse order from preferences or use default
-    val engineOrder = remember {
-        val preferredNames = initialOrderString?.split(",") ?: emptyList()
-        val ordered = mutableListOf<SearchEngine>()
-        
-        // Add existing engines in preferred order
-        preferredNames.forEach { name ->
-            allEngines.find { it.name == name }?.let { ordered.add(it) }
-        }
-        
-        // Add any remaining engines
-        allEngines.forEach { engine ->
-            if (!ordered.contains(engine)) ordered.add(engine)
-        }
-        mutableStateListOf(*ordered.toTypedArray())
-    }
-
-
-
-    LaunchedEffect(engineOrder.toList()) {
-        uiPreferences.setSearchEngineOrder(engineOrder.joinToString(",") { it.name })
-    }
+    val engineOrder = rememberEngineOrder(uiPreferences)
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -496,4 +472,34 @@ private fun chipKindTitle(kind: SmartChipKind): String = when (kind) {
     SmartChipKind.Email -> "Email addresses"
     SmartChipKind.Phone -> "Phone numbers"
     SmartChipKind.Upi -> "UPI IDs"
+}
+
+/**
+ * Engine order shared by every settings entry point.
+ *
+ * This composable owns the list and persists real changes. It must not be rebuilt from
+ * preferences while it is alive, and preferences must never be written from a value derived
+ * from a stale snapshot: the old sheet rebuilt the list in remember{} and wrote it from a
+ * LaunchedEffect, so a recomposition could store the default order over the user's
+ * arrangement - which is why the overlay (re-reading on resume) always showed the defaults.
+ */
+@Composable
+fun rememberEngineOrder(
+    uiPreferences: UIPreferences,
+): androidx.compose.runtime.snapshots.SnapshotStateList<SearchEngine> {
+    val allEngines = SearchEngine.values()
+    val engineOrder = remember {
+        val preferredNames = uiPreferences.getSearchEngineOrder()?.split(",") ?: emptyList()
+        val ordered = preferredNames.mapNotNull { name -> allEngines.find { it.name == name } }
+            .toMutableList()
+        allEngines.forEach { engine -> if (engine !in ordered) ordered.add(engine) }
+        mutableStateListOf(*ordered.toTypedArray())
+    }
+    LaunchedEffect(engineOrder.toList()) {
+        val serialized = engineOrder.joinToString(",") { it.name }
+        if (serialized != uiPreferences.getSearchEngineOrder()) {
+            uiPreferences.setSearchEngineOrder(serialized)
+        }
+    }
+    return engineOrder
 }

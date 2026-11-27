@@ -144,6 +144,24 @@ class OverlayActivity : ComponentActivity() {
                             searchModeOverride = searchModeOverride.value,
                             assistToken = assistToken.value,
                             onClose = ::closeScreenOverlay,
+                            // Settings opens as a normal screen on top; the overlay and its
+                            // results tabs stay alive behind it.
+                            onOpenSettings = {
+                                try {
+                                    startActivity(
+                                        android.content.Intent(
+                                            this@OverlayActivity,
+                                            MainActivity::class.java,
+                                        ).putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true),
+                                    )
+                                } catch (error: Exception) {
+                                    android.util.Log.e(
+                                        "OverlayActivity",
+                                        "Could not open settings",
+                                        error,
+                                    )
+                                }
+                            },
                             onOpenCamera = {
                                 if (!cameraLaunchInProgress && !isFinishing && !isDestroyed) {
                                     cameraLaunchInProgress = true

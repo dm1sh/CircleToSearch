@@ -105,9 +105,17 @@ object ImageSearchUploader {
             return it
         }
         val bytes = encodeForUpload(bitmap) ?: return null
-        val target = when (engine) {
+        // Every branch below performs network I/O. Running it on the caller's dispatcher
+        // (the main thread during a search) threw NetworkOnMainThreadException, which the
+        // per-upload catch reported as "upload failed" - the blank Google/TinEye tabs.
+        val target = withContext(Dispatchers.IO) {
+            when (engine) {
+            // Direct uploads first; a hosted URL is the second chance, because a blank tab
+            // is worse than a slightly different search URL.
             SearchEngine.Google -> googleLensUpload(bytes, bitmap.width, bitmap.height)
+                ?: hostedFallback(engine, bytes, onHostedImage)
             SearchEngine.TinEye -> tinEyeUpload(bytes)
+                ?: hostedFallback(engine, bytes, onHostedImage)
             SearchEngine.Yandex, SearchEngine.Bing -> {
                 val hosted = hostedImageUrl(bytes)
                 if (hosted == null) {
@@ -132,12 +140,25 @@ object ImageSearchUploader {
                 onHostedImage(hosted)
                 SearchTarget(engine, urlSearchUrl(engine, hosted), hosted)
             }
+            }
         } ?: return null
         targetCache[key] = target
         if (targetCache.size > 8) {
             targetCache.keys.take(targetCache.size - 8).forEach(targetCache::remove)
         }
         return target
+    }
+
+    /** Hosted-URL search for [engine], used when its own upload endpoint fails. */
+    private suspend fun hostedFallback(
+        engine: SearchEngine,
+        imageBytes: ByteArray,
+        onHostedImage: (String) -> Unit,
+    ): SearchTarget? {
+        val hosted = hostedImageUrl(imageBytes) ?: return null
+        onHostedImage(hosted)
+        Log.w(TAG, "${engine.displayName} direct upload failed; using a hosted URL")
+        return SearchTarget(engine, urlSearchUrl(engine, hosted), hosted)
     }
 
     /** Clears memoised targets; called when the selection changes. */
@@ -210,6 +231,9 @@ object ImageSearchUploader {
         } catch (error: InterruptedIOException) {
             Log.w(TAG, "Google Lens upload timed out", error)
             null
+        } catch (error: android.os.NetworkOnMainThreadException) {
+            // A programming error, not a network failure: surface it loudly.
+            throw IllegalStateException("Google Lens upload must run off the main thread", error)
         } catch (error: Exception) {
             Log.w(TAG, "Google Lens upload error", error)
             null
@@ -265,6 +289,9 @@ object ImageSearchUploader {
         } catch (error: InterruptedIOException) {
             Log.w(TAG, "TinEye upload timed out", error)
             null
+        } catch (error: android.os.NetworkOnMainThreadException) {
+            // A programming error, not a network failure: surface it loudly.
+            throw IllegalStateException("TinEye upload must run off the main thread", error)
         } catch (error: Exception) {
             Log.w(TAG, "TinEye upload error", error)
             null
@@ -328,6 +355,9 @@ object ImageSearchUploader {
         } catch (error: InterruptedIOException) {
             Log.w(TAG, "Yandex upload timed out", error)
             null
+        } catch (error: android.os.NetworkOnMainThreadException) {
+            // A programming error, not a network failure: surface it loudly.
+            throw IllegalStateException("Yandex upload must run off the main thread", error)
         } catch (error: Exception) {
             Log.w(TAG, "Yandex upload error", error)
             null
@@ -378,6 +408,9 @@ object ImageSearchUploader {
         } catch (error: InterruptedIOException) {
             Log.w(TAG, "uguu upload timed out", error)
             null
+        } catch (error: android.os.NetworkOnMainThreadException) {
+            // A programming error, not a network failure: surface it loudly.
+            throw IllegalStateException("uguu upload must run off the main thread", error)
         } catch (error: Exception) {
             Log.w(TAG, "uguu upload error", error)
             null

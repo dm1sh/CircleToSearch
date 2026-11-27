@@ -91,7 +91,9 @@ class UIPreferences(context: Context) {
     }
 
     fun setSearchEngineOrder(order: String) {
-        prefs.edit().putString(KEY_SEARCH_ENGINE_ORDER, order).apply()
+        // commit(): the overlay re-reads this on resume, possibly moments later in the same
+        // process, so the value must already be visible.
+        prefs.edit().putString(KEY_SEARCH_ENGINE_ORDER, order).commit()
     }
 
     fun getTargetTranslateLang(): String? {

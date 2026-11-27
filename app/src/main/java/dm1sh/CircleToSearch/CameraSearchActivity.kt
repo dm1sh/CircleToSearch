@@ -239,6 +239,22 @@ class CameraSearchActivity : ComponentActivity() {
                             androidx.compose.runtime.key(currentBitmap) {
                                 CircleToSearchScreen(
                                     screenshot = currentBitmap,
+                                    onOpenSettings = {
+                                        try {
+                                            startActivity(
+                                                android.content.Intent(
+                                                    this@CameraSearchActivity,
+                                                    MainActivity::class.java,
+                                                ).putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true),
+                                            )
+                                        } catch (error: Exception) {
+                                            android.util.Log.e(
+                                                "CameraSearchActivity",
+                                                "Could not open settings",
+                                                error,
+                                            )
+                                        }
+                                    },
                                     autoSearchRequestId = autoSearchGeneration.value,
                                     onAutoSearchStarted = { generation ->
                                         searchStartedGeneration = generation
