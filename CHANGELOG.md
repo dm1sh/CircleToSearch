@@ -1,0 +1,69 @@
+# Changelog
+
+All notable changes to this fork, newest first. The fork starts from
+[Art-ovv/CircleToSearch](https://github.com/Art-ovv/CircleToSearch) at
+`cf81962` (2026-10-01), which itself descends from
+[AKS-Labs/CircleToSearch](https://github.com/AKS-Labs/CircleToSearch) v0.5.
+Changes made in Art-ovv's fork before that point are documented in the README section
+"Changes since upstream v0.5" and are not repeated here.
+
+## v1.2.0 - 2026-11-27
+
+First tagged release of this fork. Signed APKs are published from the tag by
+`.github/workflows/release.yml`: `arm64-v8a` and `armeabi-v7a`, plus `SHA256SUMS.txt`.
+
+### Image search
+
+- Google Lens, Bing, and TinEye are now searched by **posting the picture to the
+  engine itself** from inside its own WebView (`lens.google.com/v3/upload`,
+  `bing.com/images/search?iss=sbiupload`, `tineye.com/search`), so the screenshot never
+  passes through a third-party file host.
+- Yandex is uploaded through its reverse-image JSON endpoint, which returns a `cbir_id`
+  and a public URL on `avatars.mds.yandex.net`; that URL doubles as the hosted fallback
+  for engines that only accept a URL.
+- A direct upload that silently produces no results (Bing in restricted regions renders
+  its results shell with no data) is detected in `onPageFinished` and demoted once to a
+  hosted-URL search in the same tab.
+- One encode per selection (1280 px, JPEG q88) shared by every transport, and a bounded
+  per-selection URL cache so switching tabs never re-uploads.
+- Removed the permanent Catbox fallback; the last-resort Litterbox copy expires in one
+  hour.
+- 20 s timeouts, one retry, and cancellation propagated from a new selection.
+
+### Overlay
+
+- Smart chip display preferences: per-kind visibility (links, email addresses, phone
+  numbers, UPI ids, QR codes and barcodes), a 36-64 dp chip size, and optional haptic
+  confirmation on tap, all in Settings.
+
+### Build, CI, and packaging
+
+- `namespace` and `applicationId` are exactly `dm1sh.CircleToSearch`, so the app installs
+  alongside upstream and Art-ovv builds without sharing data.
+- AIDL files live under `app/src/main/aidl/dm1sh/CircleToSearch/ocr/` so
+  `compileDebugAidl` accepts them.
+- New `Android CI` workflow: static checks, JVM unit tests, and two debug APK artifacts on
+  every push.
+- New `Release` workflow: tag push builds a **signed** release from the keystore in Actions
+  secrets, verifies the signature with `apksigner`, rejects debug-signed output, and
+  publishes the APKs with checksums.
+- New `scripts/static_checks.py`: AIDL path/package consistency, source layout, balanced
+  brackets, leftover identifiers, the application id, the signing contract, missing
+  resources, and conflict markers - all in about a second, without Gradle.
+- `LICENSE` (GPL-3.0) added; it was missing from the source repository even though the
+  project is GPL-3.0.
+
+### Documentation
+
+- `docs/image_search.md` rewritten for the real transports.
+- `docs/ocr-model-switching.md` added: why `eslav` and `zh_en` are separate recognisers
+  rather than one switchable model, and what automatic script detection would require.
+  Explanation only, no behaviour change.
+- README updated for the fork identity, build/CI/signing, privacy notes, and credits.
+
+### Tests
+
+- `ImageSearchUploaderTest`: Yandex JSON parsing, generated upload pages, result-URL and
+  result-page heuristics, URL templates.
+- `SmartChipSettingsTest`: chip settings snapshot logic.
+- JVM suite runs in CI on every push.

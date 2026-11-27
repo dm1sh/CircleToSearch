@@ -194,11 +194,34 @@ install test packages on the selected device:
 
 ## Credits and license
 
-Android package: `dm1sh.CircleToSearch` (namespace and applicationId), version name
-`1.2.0`, version code `9`.
+This application is a derivative of two GPL-3.0 projects and keeps their licensing
+terms intact:
 
-The original application and its history belong to
-[AKS-Labs/CircleToSearch](https://github.com/AKS-Labs/CircleToSearch). This fork
-is a derivative of the upstream GPL-3.0 project; see the
-[upstream license](https://github.com/AKS-Labs/CircleToSearch/blob/main/LICENSE)
-and the copyright headers retained in the source files.
+- **[AKS-Labs/CircleToSearch](https://github.com/AKS-Labs/CircleToSearch)** - the
+  original application: screen capture, selection overlay, OCR pipeline, translation,
+  image-search plumbing, and the PaddleOCR integration. Upstream copyright and the
+  GPL-3.0 headers are retained in every source file that came from it.
+- **[Art-ovv/CircleToSearch](https://github.com/Art-ovv/CircleToSearch)** - the fork this
+  repository is based on (tip `cf81962`, 2026-10-01, 71 commits ahead of upstream v0.5).
+  Most of what makes this build usable is that fork's work: the system-invocation and
+  accessibility hardening, the AssistStructure/OCR text merging and region-aware recovery,
+  QR/barcode multi-pass recognition, on-device language identification and screen
+  translation, the CameraX photo-search flow, and the Compose overlay/scan-feedback
+  rework. Those changes are described in "Changes since upstream v0.5" above and are
+  carried here unchanged unless a later section says otherwise.
+
+Changes made specifically in this fork are listed in
+[`CHANGELOG.md`](CHANGELOG.md), including the direct-to-engine image uploads, the smart
+chip display preferences, the signing/CI setup, and the removal of the permanent Catbox
+image host.
+
+Both parents are licensed under the **GNU General Public License v3.0**; the full text is
+in [`LICENSE`](LICENSE). This repository is distributed under the same license, with no
+additional terms. Individual files keep their original copyright headers
+(`Copyright (C) 2025 AKS-Labs`, and Art-ovv's headers where present); files written for
+this fork carry `Copyright (C) 2026 dm1sh`.
+
+Bundled third-party components keep their own licenses: PaddleOCR PP-OCRv5 models
+(Apache License 2.0, downloaded at runtime or bundled under `assets/`), the `paddleocr`
+ONNX inference module, AndroidX/Compose (Apache License 2.0), and ML Kit translation and
+language-identification models (Google terms, downloaded by Android on demand).
