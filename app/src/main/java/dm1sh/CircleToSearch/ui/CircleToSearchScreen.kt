@@ -177,6 +177,8 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebSettingsCompat
 import dm1sh.CircleToSearch.data.AssistDataRepository
 import dm1sh.CircleToSearch.data.SearchEngine
+import dm1sh.CircleToSearch.data.SmartChipPreferences
+import dm1sh.CircleToSearch.ui.components.chipKind
 import dm1sh.CircleToSearch.ui.components.searchWithGoogleLens
 import dm1sh.CircleToSearch.ui.components.mergeTextNodes
 import dm1sh.CircleToSearch.ui.components.mergeRegionTextNodes
@@ -351,6 +353,8 @@ fun CircleToSearchScreen(
     
     // Initialize preferences
     val uiPreferences = remember { UIPreferences(context) }
+    val chipPreferences = remember { SmartChipPreferences(context) }
+    val chipSettings by chipPreferences.settings.collectAsState()
     
     // Reactive search method state — observed via flow so it is always in sync
     // with whatever set it (home screen, settings sheet, or accessibility actions).
@@ -430,8 +434,8 @@ fun CircleToSearchScreen(
     val assistSnapshot by AssistDataRepository.snapshot.collectAsState()
     val scanGeneration = remember { AtomicLong(0L) }
     var showTranslationLangDialog by remember { mutableStateOf(false) }
-    val detectedEntities = remember(detectedTextEntities, detectedQrCodes) {
-        detectedTextEntities + detectedQrCodes.mapNotNull { qr ->
+    val detectedEntities = remember(detectedTextEntities, detectedQrCodes, chipSettings) {
+        (detectedTextEntities + detectedQrCodes.mapNotNull { qr ->
             qr.bounds?.let { bounds ->
                 SmartEntity.QrCode(
                     qrResult = qr.result,
@@ -440,7 +444,9 @@ fun CircleToSearchScreen(
                     format = qr.format,
                 )
             }
-        }
+        })
+            // Respect the chips display preferences: kinds the user switched off never render.
+            .filter { entity -> chipSettings.shows(entity.chipKind()) }
     }
     val unpositionedQrCodes = remember(detectedQrCodes) {
         detectedQrCodes.filter { it.bounds == null }
@@ -2739,10 +2745,15 @@ fun CircleToSearchScreen(
                     }
 
                     // The chip owns its gestures so drawing cannot start under it.
+                    // Size and haptics come from the chips display preferences.
+                    val chipSizeDp = chipSettings.sizeDp
                     Box(
                         modifier = Modifier
-                            .offset(x = chipX.dp - 24.dp, y = chipY.dp - 24.dp)
-                            .size(48.dp)
+                            .offset(
+                                x = chipX.dp - (chipSizeDp / 2).dp,
+                                y = chipY.dp - (chipSizeDp / 2).dp,
+                            )
+                            .size(chipSizeDp.dp)
                             .shadow(6.dp, CircleShape)
                             .background(Color.White, CircleShape)
                             .border(1.5.dp, entity.sourceColor.copy(alpha = 0.5f), CircleShape)
@@ -2771,6 +2782,16 @@ fun CircleToSearchScreen(
                                     null
                                 },
                                 onClick = {
+                                    // Optional confirmation tap; respects the chips preference.
+                                    if (chipSettings.haptics) {
+                                        try {
+                                            haptic.performHapticFeedback(
+                                                androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress,
+                                            )
+                                        } catch (e: Exception) {
+                                            // Haptics are best-effort only.
+                                        }
+                                    }
                                     if (qrEntity != null) {
                                         when {
                                             copiesCodeOnTap -> {
@@ -3019,6 +3040,7 @@ fun CircleToSearchScreen(
         if (showSettingsScreen) {
             SettingsScreen(
                 uiPreferences = uiPreferences,
+                chipPreferences = chipPreferences,
                 onDismissRequest = { showSettingsScreen = false }
             )
         }

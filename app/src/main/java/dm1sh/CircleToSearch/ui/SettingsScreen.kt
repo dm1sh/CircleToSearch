@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dm1sh.CircleToSearch.data.SearchEngine
+import dm1sh.CircleToSearch.data.SmartChipKind
+import dm1sh.CircleToSearch.data.SmartChipPreferences
 import dm1sh.CircleToSearch.utils.UIPreferences
 import dm1sh.CircleToSearch.ui.components.UnifiedSearchMethodSelector
 
@@ -47,6 +49,7 @@ import dm1sh.CircleToSearch.ui.components.UnifiedSearchMethodSelector
 @Composable
 fun SettingsScreen(
     uiPreferences: UIPreferences,
+    chipPreferences: SmartChipPreferences,
     onDismissRequest: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -136,6 +139,12 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Smart Chips Section
+            SettingsSectionHeader(title = "Smart chips")
+            SmartChipSettingsCard(chipPreferences = chipPreferences)
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -300,4 +309,119 @@ fun EngineOrderItem(
             )
         }
     }
+}
+
+
+/**
+ * Chips display preferences: which kinds of detected entity get a tappable chip over the
+ * selection, how large that chip is, and whether it vibrates when pressed.
+ */
+@Composable
+fun SmartChipSettingsCard(chipPreferences: SmartChipPreferences) {
+    val enabledKinds = chipPreferences.settings.collectAsState().value.enabledKinds
+    var chipSize by remember { mutableStateOf(chipPreferences.chipSizeDp()) }
+    var haptics by remember { mutableStateOf(chipPreferences.isHapticFeedbackEnabled()) }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp)),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Chips appear on top of what you select - a link, a phone number, a QR code. " +
+                    "Turn off the kinds you never use to keep the screen clear.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            SmartChipKind.values().forEach { kind ->
+                val checked = enabledKinds.contains(kind)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { chipPreferences.setEnabled(kind, !checked) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = chipKindTitle(kind),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = checked,
+                        onCheckedChange = { chipPreferences.setEnabled(kind, it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.primary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.1f)
+            )
+
+            Text(
+                text = "Chip size: ${chipSize}dp",
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Slider(
+                value = chipSize.toFloat(),
+                onValueChange = { chipSize = it.toInt() },
+                onValueChangeFinished = { chipPreferences.setChipSizeDp(chipSize) },
+                valueRange = SmartChipPreferences.MIN_CHIP_SIZE_DP.toFloat()..
+                    SmartChipPreferences.MAX_CHIP_SIZE_DP.toFloat(),
+                steps = (SmartChipPreferences.MAX_CHIP_SIZE_DP - SmartChipPreferences.MIN_CHIP_SIZE_DP) / 4 - 1,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        haptics = !haptics
+                        chipPreferences.setHapticFeedbackEnabled(haptics)
+                    }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Vibrate on tap", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = "Confirm a chip press without looking",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = haptics,
+                    onCheckedChange = {
+                        haptics = it
+                        chipPreferences.setHapticFeedbackEnabled(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.primary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                )
+            }
+        }
+    }
+}
+
+private fun chipKindTitle(kind: SmartChipKind): String = when (kind) {
+    SmartChipKind.Qr -> "QR codes & barcodes"
+    SmartChipKind.Link -> "Links"
+    SmartChipKind.Email -> "Email addresses"
+    SmartChipKind.Phone -> "Phone numbers"
+    SmartChipKind.Upi -> "UPI IDs"
 }
