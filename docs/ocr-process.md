@@ -72,3 +72,17 @@ process, `:voice`, `:ocr` and attributable WebView renderers in totals; compare 
 same browser state and other running apps. A lower main-process PSS alone is not
 evidence of lower total memory. Evaluate cold and warm latency distributions and
 synthetic recognition accuracy before accepting the UX tradeoff.
+
+
+## Recognition packs and model switching
+
+Only one recognition pack is active at a time (`OcrLanguageManager`), and the bundled
+pack is the East Slavic (`eslav`) model. `zh_en`, `latin`, `korean` and `devanagari` are
+optional downloads from `OcrLanguageCatalog`, verified by pinned SHA-256, and are swapped
+in by `OcrWorkerService.ensureEngine` when the active pack changes.
+
+`eslav` and `zh_en` are separate recognisers with disjoint dictionaries, not two modes of
+one model, which is why switching between them is an explicit, user-driven action and not
+an automatic language decision. See
+[`ocr-model-switching.md`](ocr-model-switching.md) for the full explanation, the cost of
+automatic detection, and how upstream solves it.
