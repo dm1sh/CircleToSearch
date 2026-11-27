@@ -61,6 +61,29 @@ import kotlin.math.roundToInt
  * Hosting order for engines that need a URL: Yandex's CDN (no third-party host), then uguu.se
  * as a short-lived fallback. Litterbox started answering `500` and is no longer used.
  */
+/**
+ * Cookie access for the results WebView.
+ *
+ * Reverse image search engines bind an uploaded picture to the session that uploaded it -
+ * Google answers the upload with `Set-Cookie: NID=…` and later checks the `vsrid` against
+ * that cookie. Uploading from the app without touching the WebView's cookie jar produced a
+ * result page whose thumbnail would not load and whose AI mode said the file had expired.
+ * Sharing one jar in both directions fixes that: the upload sends the WebView's cookies and
+ * stores the cookies the upload answers with.
+ */
+interface SearchCookieStore {
+    fun cookiesFor(url: String): String?
+    fun store(url: String, setCookieHeader: String)
+
+    companion object {
+        /** No-op store, for tests and for callers that only need a URL. */
+        val NONE: SearchCookieStore = object : SearchCookieStore {
+            override fun cookiesFor(url: String): String? = null
+            override fun store(url: String, setCookieHeader: String) = Unit
+        }
+    }
+}
+
 object ImageSearchUploader {
     private const val TAG = "ImageSearchUploader"
     const val USER_AGENT =
@@ -97,6 +120,7 @@ object ImageSearchUploader {
     suspend fun prepareSearch(
         engine: SearchEngine,
         bitmap: Bitmap,
+        cookies: SearchCookieStore = SearchCookieStore.NONE,
         onHostedImage: (String) -> Unit = {},
     ): SearchTarget? {
         val key = "${engine.displayName}:${bitmap.cacheKey()}"
@@ -114,10 +138,9 @@ object ImageSearchUploader {
             // which the results page can actually show. Uploading the bytes here instead
             // yields a `vsrid` that only the uploading request may read - the WebView gets a
             // broken thumbnail and AI mode answers "the uploaded file expired".
-            SearchEngine.Google -> googleLensByUrl(bytes, onHostedImage)
-                ?: googleLensUpload(bytes, bitmap.width, bitmap.height)
-                ?: hostedFallback(engine, bytes, onHostedImage)
-            SearchEngine.TinEye -> tinEyeUpload(bytes)
+            SearchEngine.Google -> googleLensUpload(bytes, bitmap.width, bitmap.height, cookies)
+                ?: googleLensByUrl(bytes, onHostedImage)
+            SearchEngine.TinEye -> tinEyeUpload(bytes, cookies)
                 ?: hostedFallback(engine, bytes, onHostedImage)
             SearchEngine.Yandex, SearchEngine.Bing -> {
                 val hosted = hostedImageUrl(bytes)
@@ -228,7 +251,12 @@ object ImageSearchUploader {
     // ---------------------------------------------------------------------------------------
 
     /** Google Lens: the `303` Location header *is* the results URL. */
-    private fun googleLensUpload(imageBytes: ByteArray, width: Int, height: Int): SearchTarget? {
+    private fun googleLensUpload(
+        imageBytes: ByteArray,
+        width: Int,
+        height: Int,
+        cookies: SearchCookieStore,
+    ): SearchTarget? {
         val boundary = "----CircleToSearch" + UUID.randomUUID().toString().replace("-", "")
         var connection: HttpURLConnection? = null
         return try {
@@ -245,7 +273,7 @@ object ImageSearchUploader {
                 connectTimeout = TIMEOUT
                 readTimeout = TIMEOUT
                 setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Cookie", GOOGLE_CONSENT_COOKIE)
+                setRequestProperty("Cookie", buildCookieHeader(cookies))
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             }
             DataOutputStream(connection.outputStream).use { out ->
@@ -256,6 +284,8 @@ object ImageSearchUploader {
             }
             val code = connection.responseCode
             val location = connection.getHeaderField("Location")
+            // Hand the upload's own session cookies to the WebView before it opens the result.
+            persistSetCookies(connection, listOf("https://lens.google.com/", "https://www.google.com/"), cookies)
             Log.d(TAG, "Google Lens upload: HTTP $code, Location=${location?.take(60)}")
             if (code in 300..399 && location != null) {
                 SearchTarget(SearchEngine.Google, absoluteGoogleUrl(location))
@@ -298,7 +328,7 @@ object ImageSearchUploader {
     }
 
     /** TinEye: the JSON API answers with a `query_hash` that addresses the results page. */
-    private fun tinEyeUpload(imageBytes: ByteArray): SearchTarget? {
+    private fun tinEyeUpload(imageBytes: ByteArray, cookies: SearchCookieStore): SearchTarget? {
         val boundary = "----CircleToSearch" + UUID.randomUUID().toString().replace("-", "")
         var connection: HttpURLConnection? = null
         return try {
@@ -312,6 +342,7 @@ object ImageSearchUploader {
                 readTimeout = TIMEOUT
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cookie", cookies.cookiesFor("https://tineye.com/").orEmpty())
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             }
             DataOutputStream(connection.outputStream).use { out ->
@@ -320,6 +351,7 @@ object ImageSearchUploader {
                 out.flush()
             }
             val code = connection.responseCode
+            persistSetCookies(connection, listOf("https://tineye.com/"), cookies)
             val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }
             Log.d(TAG, "TinEye upload: HTTP $code")
@@ -486,6 +518,32 @@ object ImageSearchUploader {
         return (json ?: bare)?.trim()?.takeIf { it.startsWith("https://") }
     }
 
+    /** The WebView's cookies plus the consent cookie Google needs for the upload endpoint. */
+    private fun buildCookieHeader(cookies: SearchCookieStore): String {
+        val existing = listOf("https://lens.google.com/", "https://www.google.com/")
+            .mapNotNull { cookies.cookiesFor(it) }
+            .flatMap { it.split(";") }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val hasConsent = existing.any { it.startsWith("SOCS=") || it.startsWith("CONSENT=") }
+        val all = if (hasConsent) existing else existing + GOOGLE_CONSENT_COOKIE
+        return all.distinctBy { it.substringBefore("=") }.joinToString("; ")
+    }
+
+    /** Copies every `Set-Cookie` the upload answered with into the WebView's jar. */
+    private fun persistSetCookies(
+        connection: HttpURLConnection,
+        urls: List<String>,
+        cookies: SearchCookieStore,
+    ) {
+        val headers = connection.headerFields
+            .filterKeys { it?.equals("Set-Cookie", ignoreCase = true) == true }
+            .values.flatten()
+        for (header in headers) {
+            for (url in urls) cookies.store(url, header)
+        }
+    }
+
     private fun writeFilePart(
         out: DataOutputStream,
         boundary: String,
@@ -579,5 +637,33 @@ object ImageSearchUploader {
         val effective = if (scale < 1f) scale else 1f
         val pixels = (bitmap.width * effective) * (bitmap.height * effective)
         return (pixels * 0.35f / 1024f).roundToInt()
+    }
+}
+
+/**
+ * [SearchCookieStore] backed by the WebView cookie jar, so an upload and the page that shows
+ * its result share one session.
+ *
+ * `CookieManager.getCookie` is synchronous and warms its cache in the background; it is read
+ * on a background thread by the uploader, and `flush()` makes new cookies durable before the
+ * results WebView loads.
+ */
+class WebViewCookieStore : SearchCookieStore {
+    private val manager = android.webkit.CookieManager.getInstance()
+
+    override fun cookiesFor(url: String): String? = try {
+        manager.getCookie(url)
+    } catch (error: Exception) {
+        android.util.Log.w("ImageSearchUploader", "Could not read WebView cookies", error)
+        null
+    }
+
+    override fun store(url: String, setCookieHeader: String) {
+        try {
+            manager.setCookie(url, setCookieHeader)
+            manager.flush()
+        } catch (error: Exception) {
+            android.util.Log.w("ImageSearchUploader", "Could not store WebView cookie", error)
+        }
     }
 }

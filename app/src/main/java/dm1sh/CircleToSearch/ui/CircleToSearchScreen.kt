@@ -356,6 +356,8 @@ fun CircleToSearchScreen(
     // Initialize preferences
     val uiPreferences = remember { UIPreferences(context) }
     val chipPreferences = remember { SmartChipPreferences(context) }
+    // Shared by the uploader and the results WebView.
+    val webViewCookieStore = remember { dm1sh.CircleToSearch.utils.WebViewCookieStore() }
     val chipSettings by chipPreferences.settings.collectAsState()
     
     // Reactive search method state — observed via flow so it is always in sync
@@ -1611,6 +1613,9 @@ fun CircleToSearchScreen(
                             val target = ImageSearchUploader.prepareSearch(
                                 engine = engine,
                                 bitmap = searchBitmap,
+                                // Upload inside the WebView's own cookie session, otherwise the
+                                // engine cannot let the results page read the uploaded picture.
+                                cookies = webViewCookieStore,
                                 onHostedImage = { hostedImageUrl = it },
                             )
                             if (target != null) {
