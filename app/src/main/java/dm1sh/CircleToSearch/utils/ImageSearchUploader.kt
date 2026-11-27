@@ -136,7 +136,7 @@ object ImageSearchUploader {
                 }
             }
             else -> {
-                val hosted = hostedImageUrl(bytes) ?: return null
+                val hosted = hostedImageUrl(bytes) ?: return@withContext null
                 onHostedImage(hosted)
                 SearchTarget(engine, urlSearchUrl(engine, hosted), hosted)
             }
