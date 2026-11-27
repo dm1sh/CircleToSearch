@@ -121,6 +121,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -180,6 +181,7 @@ import dm1sh.CircleToSearch.ui.components.searchWithGoogleLens
 import dm1sh.CircleToSearch.ui.components.mergeTextNodes
 import dm1sh.CircleToSearch.ui.components.mergeRegionTextNodes
 import dm1sh.CircleToSearch.ui.theme.OverlayGradientColors
+import dm1sh.CircleToSearch.utils.ImageSearchTarget
 import dm1sh.CircleToSearch.utils.ImageSearchUploader
 import dm1sh.CircleToSearch.utils.ImageUtils
 import dm1sh.CircleToSearch.utils.QrResult
@@ -491,6 +493,8 @@ fun CircleToSearchScreen(
     var selectedEngine by remember(searchEngines) { mutableStateOf<SearchEngine>(searchEngines.first()) }
     var searchUrl by remember { mutableStateOf<String?>(null) }
     var hostedImageUrl by remember { mutableStateOf<String?>(null) }
+    // Engines searched by posting the picture straight to their own upload form.
+    val directUploadPages = remember { mutableStateMapOf<SearchEngine, ImageSearchTarget.DirectUpload>() }
     var isLoading by remember { mutableStateOf(false) }
     
     // Desktop Mode - Per Tab
@@ -1498,6 +1502,7 @@ fun CircleToSearchScreen(
                 LaunchedEffect(selectedBitmap, activeFullScreenSearchId) {
                     if (activeFullScreenSearchId == null) isSearching = false
                     hostedImageUrl = null
+                    directUploadPages.clear()
                     searchUrl = null
                     preloadedUrls.clear()
                     initializedEngines.clear() // Reset smart loading
@@ -1571,11 +1576,37 @@ fun CircleToSearchScreen(
                         // 2. Multi-Search Mode (Expanded UI)
                         launch { scaffoldState.bottomSheetState.expand() }
 
-                        // 3. Upload to host if needed (Multi-Search Mode)
-                        val imageUrl = hostedImageUrl ?: ImageSearchUploader
-                            .uploadToImageHost(searchBitmap)
-                            ?.also { hostedImageUrl = it }
-                        if (imageUrl == null) {
+                        // 3. Prepare per-engine targets (Multi-Search Mode).
+                        // Google/Bing/TinEye get the picture posted straight to the engine's own
+                        // upload form from inside its WebView, so the screenshot is never handed
+                        // to a third-party host. Yandex uploads server-side and yields a
+                        // Yandex-hosted URL that doubles as a fallback for the others.
+                        val targets = searchEngines.associateWith { engine ->
+                            if (directUploadPages.containsKey(engine)) return@associateWith null
+                            ImageSearchUploader.resolveTarget(engine, searchBitmap)
+                        }.filterValues { it != null }
+                        targets.forEach { (engine, target) ->
+                            when (target) {
+                                is ImageSearchTarget.DirectUpload -> directUploadPages[engine] = target
+                                is ImageSearchTarget.HostedUrl -> {
+                                    preloadedUrls[engine] = target.searchUrl
+                                    if (hostedImageUrl == null) hostedImageUrl = target.searchUrl
+                                }
+                                null -> Unit
+                            }
+                        }
+                        // A hosted copy is only needed for engines that cannot take the picture
+                        // directly (Yandex fails its upload) - avoid paying for it twice.
+                        val imageUrl = hostedImageUrl
+                            ?: run {
+                                val needsHost = searchEngines.any {
+                                    !directUploadPages.containsKey(it) &&
+                                        !preloadedUrls.containsKey(it) &&
+                                        ImageSearchUploader.requiresHostedImage(it)
+                                }
+                                if (!needsHost) null else ImageSearchUploader.uploadToImageHost(searchBitmap)
+                            }?.also { hostedImageUrl = it }
+                        if (imageUrl == null && directUploadPages.isEmpty()) {
                             val fallbackPath = try {
                                 withContext(Dispatchers.IO) {
                                     ImageUtils.saveShareBitmap(context, searchBitmap, prefix = "lens")
@@ -1601,22 +1632,16 @@ fun CircleToSearchScreen(
                             return@LaunchedEffect
                         }
 
-                        // 2. Generate URLs for ALL engines (lightweight string op)
-                        searchEngines.forEach { engine ->
-                            if (!preloadedUrls.containsKey(engine)) {
-                                val url = when (engine) {
-                                    // Use the web-friendly Google image search URL in the in-app tab.
-                                    SearchEngine.Google -> ImageSearchUploader.getGoogleImagesUrl(imageUrl)
-                                    SearchEngine.Bing -> ImageSearchUploader.getBingUrl(imageUrl)
-                                    SearchEngine.Yandex -> ImageSearchUploader.getYandexUrl(imageUrl)
-                                    SearchEngine.TinEye -> ImageSearchUploader.getTinEyeUrl(imageUrl)
-                                    else -> null
+                        // 2. Anything not covered by a direct upload uses the hosted URL.
+                        if (imageUrl != null) {
+                            searchEngines.forEach { engine ->
+                                if (!preloadedUrls.containsKey(engine) && !directUploadPages.containsKey(engine)) {
+                                    preloadedUrls[engine] = ImageSearchUploader.urlSearchUrl(engine, imageUrl)
                                 }
-                                if (url != null) preloadedUrls[engine] = url
                             }
                         }
 
-                        // 3. Set initial URL
+                        // 3. Set initial URL (direct uploads are fed to the WebView instead)
                         if (preloadedUrls.containsKey(selectedEngine)) {
                              searchUrl = preloadedUrls[selectedEngine]
                         }
@@ -1636,12 +1661,10 @@ fun CircleToSearchScreen(
                     }
                 }
 
-                LaunchedEffect(selectedEngine, isSearching, hostedImageUrl) {
-                    if (
-                        isSearching &&
-                        preloadedUrls.containsKey(selectedEngine) &&
-                        !initializedEngines.contains(selectedEngine)
-                    ) {
+                LaunchedEffect(selectedEngine, isSearching, hostedImageUrl, directUploadPages.size) {
+                    val ready = preloadedUrls.containsKey(selectedEngine) ||
+                        directUploadPages.containsKey(selectedEngine)
+                    if (isSearching && ready && !initializedEngines.contains(selectedEngine)) {
                         initializedEngines.add(selectedEngine)
                     }
                 }
@@ -1674,9 +1697,10 @@ fun CircleToSearchScreen(
                     val engine = selectedEngine
                     if (
                         initializedEngines.contains(engine) &&
-                        preloadedUrls.containsKey(engine)
+                        (preloadedUrls.containsKey(engine) || directUploadPages.containsKey(engine))
                     ) {
-                        val url = preloadedUrls.getValue(engine)
+                        // Direct-upload engines have no URL: their content is the generated page.
+                        val url = preloadedUrls[engine].orEmpty()
 
                         DisposableEffect(engine, browserGeneration) {
                             val ownedWebView = webViews[engine]
@@ -1700,7 +1724,23 @@ fun CircleToSearchScreen(
                                     val webView = webViews.acquire(engine) { saved ->
                                         createWebView(ctx, engine).apply {
                                             val restored = saved?.history?.let { restoreState(it) } != null
-                                            if (!restored) loadUrl(saved?.url ?: url)
+                                            val uploadPage = directUploadPages[engine]
+                                            if (!restored) {
+                                                if (uploadPage != null) {
+                                                    // Same-origin base URL keeps the generated page
+                                                    // same-site with the engine's cookies; the page
+                                                    // then posts the image to the engine itself.
+                                                    loadDataWithBaseURL(
+                                                        uploadPage.baseUrl,
+                                                        uploadPage.pageHtml,
+                                                        "text/html",
+                                                        "UTF-8",
+                                                        null,
+                                                    )
+                                                } else {
+                                                    loadUrl(saved?.url ?: url)
+                                                }
+                                            }
                                         }
                                     }
                                     if (!browserForeground) webViews.keepOnly(engine)

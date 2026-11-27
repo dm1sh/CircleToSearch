@@ -19,11 +19,13 @@
 
 package dm1sh.CircleToSearch.data
 
-sealed class SearchEngine(val displayName: String) {
-    object Google : SearchEngine("Google")
-    object Bing : SearchEngine("Bing")
-    object Yandex : SearchEngine("Yandex")
-    object TinEye : SearchEngine("TinEye")
+sealed class SearchEngine(val displayName: String, val supportsDirectUpload: Boolean) {
+    // The picture is posted straight to the engine's own upload endpoint from its WebView.
+    object Google : SearchEngine("Google", supportsDirectUpload = true)
+    object Bing : SearchEngine("Bing", supportsDirectUpload = true)
+    // Yandex needs a server-side upload (its API returns a cbir_id); see ImageSearchUploader.
+    object Yandex : SearchEngine("Yandex", supportsDirectUpload = false)
+    object TinEye : SearchEngine("TinEye", supportsDirectUpload = true)
 
     companion object {
         fun values(): List<SearchEngine> = listOf(Google, Bing, Yandex, TinEye)
@@ -33,4 +35,4 @@ sealed class SearchEngine(val displayName: String) {
 }
 
 val SearchEngine.isDirectUpload: Boolean
-    get() = false
+    get() = supportsDirectUpload

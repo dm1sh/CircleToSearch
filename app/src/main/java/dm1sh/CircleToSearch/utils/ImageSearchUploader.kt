@@ -1,6 +1,7 @@
 /*
  *
  *  * Copyright (C) 2025 AKS-Labs (original author)
+ *  * Copyright (C) 2026 dm1sh
  *  *
  *  * This program is free software: you can redistribute it and/or modify
  *  * it under the terms of the GNU General Public License as published by
@@ -19,8 +20,13 @@
 
 package dm1sh.CircleToSearch.utils
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
+import androidx.annotation.VisibleForTesting
+import dm1sh.CircleToSearch.data.SearchEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -34,78 +40,331 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
+/**
+ * Where the circled image ends up for a given engine.
+ *
+ * Two families exist:
+ *  - engines Google/Bing/TinEye can be searched by posting the picture straight to the engine's
+ *    own upload endpoint from inside the results WebView ([directUploadPage]). The picture never
+ *    goes to a third-party file host, which is both more private and far more reliable.
+ *  - Yandex needs a server-side step (its reverse-image API answers with a `cbir_id`), and every
+ *    engine can still be reached by URL if we have a hosted image. [ImageSearchUploader] covers
+ *    those paths.
+ */
+sealed interface ImageSearchTarget {
+    /** Search [engine] by handing [pageHtml] to the WebView at [baseUrl] so it posts [image]. */
+    data class DirectUpload(
+        val engine: SearchEngine,
+        val baseUrl: String,
+        val pageHtml: String,
+    ) : ImageSearchTarget
+
+    /** Search [engine] with a URL that is already reachable by the service. */
+    data class HostedUrl(
+        val engine: SearchEngine,
+        val searchUrl: String,
+    ) : ImageSearchTarget
+}
+
+/**
+ * Turns a bitmap into something every reverse image search engine accepts.
+ *
+ * Upload strategy, in order:
+ *  1. Yandex: POST the JPEG to `yandex.com/images/search` with the `search-by-image` block; the
+ *     JSON answer carries a `cbirId` and an `originalImageUrl` on `avatars.mds.yandex.net`.
+ *     The `avatars` URL is a normal public image URL, so it also serves Google, Bing and TinEye.
+ *  2. Litterbox (1 h expiry) as a temporary host.
+ *  (The permanent Catbox fallback that upstream removed and this fork inherited is gone: kept
+ *  screenshots must never be published forever.)
+ */
 object ImageSearchUploader {
     private const val TAG = "ImageSearchUploader"
-    private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-    private const val TIMEOUT = 15000
+    const val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/131.0.0.0 Mobile Safari/537.36"
+    private const val TIMEOUT = 20_000
+    private const val RETRIES = 2
+
+    /** Engines that can only be searched by URL, i.e. that need a hosted copy of the picture. */
+    fun requiresHostedImage(engine: SearchEngine): Boolean = !engine.supportsDirectUpload
+
+    /** Longest side for uploads: big enough for visual search detail, small enough for slow links. */
+    private const val MAX_UPLOAD_SIDE = 1280
+    private const val JPEG_QUALITY = 88
+
+    /** Result of a Yandex upload: the identifier used to open the search, plus its hosted image. */
+    data class YandexUpload(val cbirId: String, val imageUrl: String)
+
+    /** Per-selection memo so switching search tabs never re-uploads the same picture. */
+    private val uploadCache = ConcurrentHashMap<String, String>()
 
     /**
-     * Uploads the bitmap to Litterbox temporary storage first. If that host
-     * times out or fails, Catbox is used as a practical fallback so search can
-     * still proceed.
+     * Uploads [bitmap] and returns a public https URL, or null when every host failed.
+     * Prefers Yandex's own CDN (fast, no third-party host) and falls back to Litterbox.
      */
-    suspend fun uploadToImageHost(bitmap: Bitmap): String? = withContext(Dispatchers.IO) {
-        val imageBytes = try {
-            encodeForUpload(bitmap)
+    suspend fun uploadToImageHost(bitmap: Bitmap, cacheKey: String? = null): String? {
+        val key = cacheKey ?: bitmap.cacheKey()
+        uploadCache[key]?.let {
+            Log.d(TAG, "Reusing cached image URL")
+            return it
+        }
+        val bytes = encodeForUpload(bitmap) ?: return null
+        val url = withContext(Dispatchers.IO) {
+            yandexUpload(bytes)?.imageUrl ?: litterboxUploadWithRetry(bytes)
+        } ?: return null
+        uploadCache[key] = url
+        // Keep the memo bounded: a handful of recent selections is plenty.
+        if (uploadCache.size > 8) {
+            uploadCache.keys.take(uploadCache.size - 8).forEach(uploadCache::remove)
+        }
+        return url
+    }
+
+    /** Yandex reverse image upload; returns the `cbir_id` plus the CDN URL of the uploaded copy. */
+    suspend fun uploadToYandex(bitmap: Bitmap): YandexUpload? {
+        val bytes = encodeForUpload(bitmap) ?: return null
+        return withContext(Dispatchers.IO) { yandexUpload(bytes) }
+    }
+
+    /**
+     * Resolves how [engine] should be searched for [bitmap].
+     *
+     * Google, Bing and TinEye are served by posting the image from inside the WebView; Yandex is
+     * served by a Yandex-hosted URL when its upload works, and falls back to a temporary host.
+     * Returns null when nothing could be prepared (the caller then offers Google Lens).
+     */
+    suspend fun resolveTarget(engine: SearchEngine, bitmap: Bitmap): ImageSearchTarget? {
+        val bytes = encodeForUpload(bitmap) ?: return null
+        if (engine.supportsDirectUpload) {
+            val encoded = EncodedImage(
+                base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP),
+                width = bitmap.width,
+                height = bitmap.height,
+                bytes = bytes,
+            )
+            return ImageSearchTarget.DirectUpload(
+                engine = engine,
+                baseUrl = directUploadBaseUrl(engine),
+                pageHtml = directUploadPage(engine, encoded),
+            )
+        }
+        // Everything else needs a reachable image URL. Yandex's own CDN is tried first because
+        // it is fast and does not involve a third-party host.
+        val uploaded = withContext(Dispatchers.IO) { yandexUpload(bytes) }
+        val url = uploaded?.imageUrl ?: litterboxUploadWithRetry(bytes) ?: return null
+        val searchUrl = if (engine == SearchEngine.Yandex) {
+            yandexSearchUrl(cbirId = uploaded?.cbirId, imageUrl = url)
+        } else {
+            urlSearchUrl(engine, url)
+        }
+        return ImageSearchTarget.HostedUrl(engine, searchUrl)
+    }
+
+    internal data class EncodedImage(val base64: String, val width: Int, val height: Int, val bytes: ByteArray)
+
+    // ---------------------------------------------------------------------------------------
+    // Direct in-WebView upload
+    // ---------------------------------------------------------------------------------------
+
+    /** Origin the generated upload page must live on so the POST is same-site and keeps cookies. */
+    fun directUploadBaseUrl(engine: SearchEngine): String = when (engine) {
+        SearchEngine.Google -> "https://lens.google.com/"
+        SearchEngine.Bing -> "https://www.bing.com/"
+        SearchEngine.TinEye -> "https://tineye.com/"
+        else -> "https://www.google.com/"
+    }
+
+    /**
+     * Builds the self-submitting page that posts [image] to the engine's own upload form.
+     *
+     * Google Lens: multipart `encoded_image` on `/v3/upload`, plus the processed dimensions.
+     * Bing: multipart `imageBin` with `cbir=sbi`.
+     * TinEye: multipart `image` to `/search`.
+     *
+     * The page is generated locally (injected into the results WebView or loaded in a hidden
+     * WebView), so no third-party URL is ever involved.
+     */
+    fun directUploadPage(engine: SearchEngine, image: EncodedImage): String {
+        val (action, extraFields, fileField) = when (engine) {
+            SearchEngine.Google -> Triple(
+                "https://lens.google.com/v3/upload?st=${System.currentTimeMillis()}&ep=ccm&re=df&hl=en",
+                "addText('processed_image_dimensions','${image.width},${image.height}');",
+                "encoded_image",
+            )
+            SearchEngine.Bing -> Triple(
+                "https://www.bing.com/images/search?view=detailv2&iss=sbiupload&FORM=SBIIDP",
+                "addText('cbir','sbi');addText('imgurl','');",
+                "imageBin",
+            )
+            SearchEngine.TinEye -> Triple(
+                "https://tineye.com/search",
+                "",
+                "image",
+            )
+            else -> Triple("", "", "")
+        }
+        return """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width">
+            <style>html,body{margin:0;height:100%;background:#0d0d0d;color:#ddd;
+            font:14px sans-serif;display:flex;align-items:center;justify-content:center}</style></head>
+            <body><p id="m">Uploading image…</p>
+            <form id="f" method="POST" enctype="multipart/form-data" action="$action"></form>
+            <script>
+            var b64 = "${image.base64}";
+            var bin = atob(b64), bytes = new Uint8Array(bin.length);
+            for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+            var dt = new DataTransfer();
+            dt.items.add(new File([bytes], 'image.jpg', { type: 'image/jpeg' }));
+            var f = document.getElementById('f');
+            function addText(name, value) {
+              var i = document.createElement('input'); i.type = 'hidden'; i.name = name; i.value = value;
+              f.appendChild(i);
+            }
+            function addFile(name) {
+              var i = document.createElement('input'); i.type = 'file'; i.name = name; i.files = dt.files;
+              f.appendChild(i);
+            }
+            $extraFields
+            addFile('$fileField');
+            try { f.submit(); } catch (e) {
+              document.getElementById('m').textContent = 'Could not upload the image.';
+            }
+            </script></body></html>
+        """.trimIndent()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Hosted URLs
+    // ---------------------------------------------------------------------------------------
+
+    /** Yandex search for an uploaded picture: `cbir_id` when we have it, plain URL otherwise. */
+    fun yandexSearchUrl(cbirId: String?, imageUrl: String): String =
+        if (cbirId != null) {
+            "https://yandex.com/images/search?rpt=imageview&cbir_id=${URLEncoder.encode(cbirId, "UTF-8")}"
+        } else {
+            "https://yandex.com/images/search?rpt=imageview&url=${URLEncoder.encode(imageUrl, "UTF-8")}"
+        }
+
+    /** Search URL for engines reached by hosted image URL. */
+    fun urlSearchUrl(engine: SearchEngine, imageUrl: String): String {
+        val encoded = URLEncoder.encode(imageUrl, "UTF-8")
+        return when (engine) {
+            SearchEngine.Google -> "https://lens.google.com/uploadbyurl?url=$encoded"
+            SearchEngine.Bing -> "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:$encoded"
+            SearchEngine.Yandex -> "https://yandex.com/images/search?rpt=imageview&url=$encoded"
+            SearchEngine.TinEye -> "https://tineye.com/search?url=$encoded"
+            else -> "https://www.google.com/searchbyimage?image_url=$encoded"
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Transport
+    // ---------------------------------------------------------------------------------------
+
+    /** Resizes and JPEG-encodes the bitmap once; every host reuses the same bytes. */
+    fun encodeForUpload(bitmap: Bitmap): ByteArray? =
+        try {
+            val resized = ImageUtils.resizeBitmap(bitmap, MAX_UPLOAD_SIDE)
+            try {
+                ByteArrayOutputStream().use { output ->
+                    check(resized.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) {
+                        "Bitmap encoder rejected the image"
+                    }
+                    output.toByteArray()
+                }
+            } finally {
+                if (resized !== bitmap && !resized.isRecycled) resized.recycle()
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             Log.e(TAG, "Unable to encode image for search", error)
-            return@withContext null
-        }
-        currentCoroutineContext().ensureActive()
-
-        // Try Litterbox first (temporary, privacy-focused)
-        val litterboxUrl = try {
-            runInterruptible(Dispatchers.IO) { uploadToLitterbox(imageBytes) }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            Log.e(TAG, "Temporary image upload was interrupted", error)
             null
         }
-        currentCoroutineContext().ensureActive()
-        if (litterboxUrl != null) {
-            Log.d(TAG, "Successfully uploaded to Litterbox (1h expiration)")
-            return@withContext litterboxUrl
-        }
 
-        Log.w(TAG, "Temporary image upload failed, trying Catbox fallback")
-
-        val catboxUrl = try {
-            runInterruptible(Dispatchers.IO) { uploadToCatbox(imageBytes) }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            Log.e(TAG, "Catbox fallback upload was interrupted", error)
-            null
-        }
-        currentCoroutineContext().ensureActive()
-        if (catboxUrl != null) {
-            Log.d(TAG, "Successfully uploaded to Catbox fallback")
-            return@withContext catboxUrl
-        }
-
-        Log.e(TAG, "All image upload attempts failed")
-        null
-    }
-    
-    /**
-     * Compresses and resizes the bitmap into a JPEG payload suitable for upload.
-     */
-    private fun encodeForUpload(bitmap: Bitmap): ByteArray {
-        val resized = ImageUtils.resizeBitmap(bitmap, 1280)
+    /** Yandex' reverse image endpoint: multipart `upfile`, JSON answer with `cbirId`. */
+    internal fun yandexUpload(imageBytes: ByteArray): YandexUpload? {
+        val boundary = "----CircleToSearch" + UUID.randomUUID().toString().replace("-", "")
+        var connection: HttpURLConnection? = null
         return try {
-            ByteArrayOutputStream().use { output ->
-                check(resized.compress(Bitmap.CompressFormat.JPEG, 90, output)) {
-                    "Bitmap encoder rejected the image"
-                }
-                output.toByteArray()
+            val url = URL(
+                "https://yandex.com/images/search?rpt=imageview&format=json&request=" +
+                    URLEncoder.encode(
+                        "{\"blocks\":[{\"block\":\"b-page_type_search-by-image__link\"}]}",
+                        "UTF-8",
+                    ),
+            )
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                doInput = true
+                useCaches = false
+                connectTimeout = TIMEOUT
+                readTimeout = TIMEOUT
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             }
+            DataOutputStream(connection.outputStream).use { out ->
+                out.writeBytes("--$boundary\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"upfile\"; filename=\"image.jpg\"\r\n")
+                out.writeBytes("Content-Type: image/jpeg\r\n\r\n")
+                out.write(imageBytes)
+                out.writeBytes("\r\n--$boundary--\r\n")
+                out.flush()
+            }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }
+            if (code !in 200..299 || body.isNullOrBlank()) {
+                Log.w(TAG, "Yandex upload failed: HTTP $code")
+                return null
+            }
+            parseYandexUpload(body)
+        } catch (error: InterruptedIOException) {
+            Log.w(TAG, "Yandex upload timed out", error)
+            null
+        } catch (error: Exception) {
+            Log.w(TAG, "Yandex upload error", error)
+            null
         } finally {
-            if (resized !== bitmap && !resized.isRecycled) resized.recycle()
+            connection?.disconnect()
         }
+    }
+
+    /** Pulls `cbirId`/`originalImageUrl` out of Yandex' block JSON without a JSON dependency. */
+    @VisibleForTesting
+    internal fun parseYandexUpload(body: String): YandexUpload? {
+        val cbir = Regex("\"cbirId\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+        val imageUrl = Regex("\"originalImageUrl\"\\s*:\\s*\"(https://[^\"]+)\"").find(body)?.groupValues?.get(1)
+        if (cbir == null && imageUrl == null) return null
+        LOG_LAST_YANDEX_CBIR = cbir
+        return YandexUpload(cbirId = cbir.orEmpty(), imageUrl = imageUrl ?: "")
+            .takeIf { it.imageUrl.startsWith("https://") }
+    }
+
+    /** Last successfully parsed Yandex id, for logging/diagnostics only. */
+    @Volatile
+    var LOG_LAST_YANDEX_CBIR: String? = null
+        private set
+
+    private fun litterboxUploadWithRetry(imageBytes: ByteArray): String? {
+        repeat(RETRIES) { attempt ->
+            try {
+                val result = runInterruptible(Dispatchers.IO) { uploadToLitterbox(imageBytes) }
+                if (result != null) {
+                    Log.d(TAG, "Uploaded to Litterbox on attempt ${attempt + 1}")
+                    return result
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "Litterbox attempt ${attempt + 1} failed", error)
+            }
+        }
+        return null
     }
 
     private fun uploadToLitterbox(imageBytes: ByteArray): String? {
@@ -113,7 +372,6 @@ object ImageSearchUploader {
         return try {
             val boundary = "----WebKitFormBoundary" + UUID.randomUUID().toString().replace("-", "")
             val url = URL("https://litterbox.catbox.moe/resources/internals/api.php")
-            
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
@@ -124,134 +382,73 @@ object ImageSearchUploader {
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             }
-            
             Log.d(TAG, "Uploading to Litterbox: ${imageBytes.size} bytes")
-            
             DataOutputStream(connection.outputStream).use { dos ->
-                // reqtype=fileupload
                 dos.writeBytes("--$boundary\r\n")
                 dos.writeBytes("Content-Disposition: form-data; name=\"reqtype\"\r\n\r\n")
                 dos.writeBytes("fileupload\r\n")
-                
-                // time=1h (1 hour expiration)
                 dos.writeBytes("--$boundary\r\n")
                 dos.writeBytes("Content-Disposition: form-data; name=\"time\"\r\n\r\n")
                 dos.writeBytes("1h\r\n")
-                
-                // fileToUpload
                 dos.writeBytes("--$boundary\r\n")
                 dos.writeBytes("Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"image.jpg\"\r\n")
                 dos.writeBytes("Content-Type: image/jpeg\r\n\r\n")
                 dos.write(imageBytes)
-                dos.writeBytes("\r\n")
-                
-                dos.writeBytes("--$boundary--\r\n")
+                dos.writeBytes("\r\n--$boundary--\r\n")
                 dos.flush()
             }
-            
-            val responseCode = connection.responseCode
-            if (responseCode == 200) {
-                val imageUrl = connection.inputStream.bufferedReader().use { it.readText().trim() }
-                imageUrl.ifBlank { null }
-            } else {
-                Log.e(TAG, "Litterbox upload failed: $responseCode")
-                null
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                Log.e(TAG, "Litterbox upload failed: HTTP $code")
+                return null
             }
-        } catch (error: InterruptedException) {
-            throw error
-        } catch (error: InterruptedIOException) {
-            throw error
+            validHttpsUrl(connection.inputStream.bufferedReader().use { it.readText() })
         } catch (error: CancellationException) {
             throw error
-        } catch (e: Exception) {
-            Log.e(TAG, "Litterbox upload error", e)
+        } catch (error: Exception) {
+            Log.e(TAG, "Litterbox upload error", error)
             null
         } finally {
             connection?.disconnect()
         }
     }
 
-    private fun uploadToCatbox(imageBytes: ByteArray): String? {
-        var connection: HttpURLConnection? = null
-        return try {
-            val boundary = "----WebKitFormBoundary" + UUID.randomUUID().toString().replace("-", "")
-            val url = URL("https://catbox.moe/user/api.php")
-
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                doInput = true
-                useCaches = false
-                connectTimeout = TIMEOUT
-                readTimeout = TIMEOUT
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            }
-
-            Log.d(TAG, "Uploading to Catbox fallback: ${imageBytes.size} bytes")
-
-            DataOutputStream(connection.outputStream).use { dos ->
-                dos.writeBytes("--$boundary\r\n")
-                dos.writeBytes("Content-Disposition: form-data; name=\"reqtype\"\r\n\r\n")
-                dos.writeBytes("fileupload\r\n")
-
-                dos.writeBytes("--$boundary\r\n")
-                dos.writeBytes("Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"image.jpg\"\r\n")
-                dos.writeBytes("Content-Type: image/jpeg\r\n\r\n")
-                dos.write(imageBytes)
-                dos.writeBytes("\r\n")
-
-                dos.writeBytes("--$boundary--\r\n")
-                dos.flush()
-            }
-
-            val responseCode = connection.responseCode
-            if (responseCode == 200) {
-                val imageUrl = connection.inputStream.bufferedReader().use { it.readText().trim() }
-                imageUrl.ifBlank { null }
-            } else {
-                Log.e(TAG, "Catbox upload failed: $responseCode")
-                null
-            }
-        } catch (error: InterruptedException) {
-            throw error
-        } catch (error: InterruptedIOException) {
-            throw error
-        } catch (error: CancellationException) {
-            throw error
-        } catch (e: Exception) {
-            Log.e(TAG, "Catbox upload error", e)
+    private fun validHttpsUrl(candidate: String?): String? {
+        val url = candidate?.trim()
+        return if (url != null && url.startsWith("https://") && !url.contains(Regex("\\s"))) {
+            url
+        } else {
+            Log.e(TAG, "Host returned invalid URL: $candidate")
             null
-        } finally {
-            connection?.disconnect()
         }
     }
 
-    // --- URL Generators ---
+    // ---------------------------------------------------------------------------------------
+    // Legacy helpers (kept for call sites and tests that still use them)
+    // ---------------------------------------------------------------------------------------
 
-    fun getGoogleLensUrl(imageUrl: String): String {
-        val encodedUrl = URLEncoder.encode(imageUrl, "UTF-8")
-        return "https://lens.google.com/uploadbyurl?url=$encodedUrl"
-    }
-    
-    fun getGoogleImagesUrl(imageUrl: String): String {
-        val encodedUrl = URLEncoder.encode(imageUrl, "UTF-8")
-        return "https://www.google.com/searchbyimage?image_url=$encodedUrl"
-    }
+    fun getGoogleLensUrl(imageUrl: String): String = urlSearchUrl(SearchEngine.Google, imageUrl)
+    fun getGoogleImagesUrl(imageUrl: String): String =
+        "https://www.google.com/searchbyimage?image_url=${URLEncoder.encode(imageUrl, "UTF-8")}"
+    fun getBingUrl(imageUrl: String): String = urlSearchUrl(SearchEngine.Bing, imageUrl)
+    fun getYandexUrl(imageUrl: String): String = urlSearchUrl(SearchEngine.Yandex, imageUrl)
+    fun getTinEyeUrl(imageUrl: String): String = urlSearchUrl(SearchEngine.TinEye, imageUrl)
 
-    fun getBingUrl(imageUrl: String): String {
-        val encodedUrl = URLEncoder.encode(imageUrl, "UTF-8")
-        // Simplified Bing URL
-        return "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:$encodedUrl"
-    }
-
-    fun getYandexUrl(imageUrl: String): String {
-        val encodedUrl = URLEncoder.encode(imageUrl, "UTF-8")
-        return "https://yandex.com/images/search?rpt=imageview&url=$encodedUrl"
+    /** True when a network is currently available; avoids pointless upload attempts offline. */
+    fun hasNetwork(context: Context): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return true
+        val network = manager.activeNetwork ?: return false
+        val caps = manager.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    fun getTinEyeUrl(imageUrl: String): String {
-        val encodedUrl = URLEncoder.encode(imageUrl, "UTF-8")
-        return "https://tineye.com/search?url=$encodedUrl"
+    private fun Bitmap.cacheKey(): String = "${width}x${height}:${byteCount}:${generationId}"
+
+    /** Rough progress hint for the UI: how big the payload will be, in KiB. */
+    fun estimatedUploadKb(bitmap: Bitmap): Int {
+        val scale = MAX_UPLOAD_SIDE.toFloat() / maxOf(bitmap.width, bitmap.height, 1)
+        val effective = if (scale < 1f) scale else 1f
+        val pixels = (bitmap.width * effective) * (bitmap.height * effective)
+        return (pixels * 0.35f / 1024f).roundToInt()
     }
 }
