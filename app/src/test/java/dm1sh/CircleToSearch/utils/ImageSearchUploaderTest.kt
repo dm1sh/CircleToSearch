@@ -53,8 +53,7 @@ class ImageSearchUploaderTest {
         assertTrue(google.contains("processed_image_dimensions','800,600'"))
 
         val bing = ImageSearchUploader.directUploadPage(SearchEngine.Bing, image)
-        assertTrue(bing.contains("bing.com/images/search?view=detailv2&amp;iss=sbiupload") ||
-            bing.contains("bing.com/images/search?view=detailv2&iss=sbiupload"))
+        assertTrue(bing.contains("bing.com/images/search?view=detailv2&iss=sbiupload"))
         assertTrue(bing.contains("addFile('imageBin')"))
         assertTrue(bing.contains("addText('cbir','sbi')"))
 
@@ -91,6 +90,53 @@ class ImageSearchUploaderTest {
         for (engine in listOf(SearchEngine.Google, SearchEngine.Bing, SearchEngine.TinEye)) {
             assertFalse(ImageSearchUploader.requiresHostedImage(engine))
         }
+    }
+
+    @Test
+    fun recognisesRealResultsUrls() {
+        assertTrue(
+            ImageSearchUploader.isUploadedResultPage(
+                SearchEngine.Google,
+                "https://www.google.com/search?vsrid=CL6K5cyHrta2JhAC&udm=26&hl=en",
+            ),
+        )
+        assertFalse(
+            ImageSearchUploader.isUploadedResultPage(
+                SearchEngine.Google,
+                "https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fvsrid%3DCL6",
+            ),
+        )
+        assertTrue(
+            ImageSearchUploader.isUploadedResultPage(
+                SearchEngine.Bing,
+                "https://www.bing.com/images/search?view=detailv2&ccid=AbCdEf12&id=XY&iss=sbi",
+            ),
+        )
+        assertFalse(
+            ImageSearchUploader.isUploadedResultPage(
+                SearchEngine.Bing,
+                "https://www.bing.com/images/search?view=detailv2&iss=sbiupload&FORM=SBIIDP",
+            ),
+        )
+        assertTrue(
+            ImageSearchUploader.isUploadedResultPage(
+                SearchEngine.TinEye,
+                "https://tineye.com/search/1a2b3c4d5e6f7a8b9c0d",
+            ),
+        )
+        assertFalse(
+            ImageSearchUploader.isUploadedResultPage(SearchEngine.TinEye, "https://tineye.com/search"),
+        )
+    }
+
+    @Test
+    fun bingShellWithoutResultDataCountsAsFailure() {
+        // What a region-restricted Bing upload returns: the shell, no media payload.
+        val shell = "<html><script>function ef(n,t,i){if(n&&t){n.insightsToken=t;}}</script></html>"
+        assertFalse(ImageSearchUploader.hasUploadedResults(SearchEngine.Bing, shell))
+        assertTrue(ImageSearchUploader.hasUploadedResults(SearchEngine.Bing, "{\"murl\":\"https://x/y.jpg\"}"))
+        // Engines without a data marker are never declared broken.
+        assertTrue(ImageSearchUploader.hasUploadedResults(SearchEngine.Google, ""))
     }
 
     @Test

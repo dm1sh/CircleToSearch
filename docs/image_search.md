@@ -67,6 +67,26 @@ One encode per selection, shared by every transport:
 * a bounded per-selection URL cache (8 entries, keyed by size + allocation + generation
   id) so switching tabs never re-uploads.
 
+## When a direct upload silently fails
+
+Some engines do not answer with an error when they refuse an upload - Bing, in
+particular, renders its full results shell with no search behind it in some regions or
+account states (the HTML contains the scripts and strings that mention insights tokens,
+but no media payload).
+
+Each direct-upload tab therefore probes itself in `onPageFinished`:
+
+* `isUploadedResultPage(engine, url)` checks that the redirect target is a results page
+  (Lens' `vsrid`, Bing's `ccid`/`insightsToken`/`mediaurl`, TinEye's `/search/<hash>`),
+  which also catches Google's bot check at `/sorry/index`;
+* `hasUploadedResults(engine, bodyText)` looks for engine-specific *data* markers in the
+  rendered page; for Bing that is the `"murl":"` media payload.
+
+When either check fails, the tab is demoted (once) to a hosted-URL search: the JPEG is
+uploaded to Yandex's CDN or Litterbox, and the same WebView is reloaded with
+`?iss=sbi&q=imgurl:…` / `tineye.com/search?url=…` / `lens.google.com/uploadbyurl?url=…`.
+The user sees a normal results page instead of an empty one.
+
 ## Failure handling
 
 * An engine whose upload cannot be prepared simply has no tab; the others still work.

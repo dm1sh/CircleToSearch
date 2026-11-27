@@ -60,7 +60,14 @@ sealed interface ImageSearchTarget {
         val engine: SearchEngine,
         val baseUrl: String,
         val pageHtml: String,
-    ) : ImageSearchTarget
+        /** JPEG bytes, kept so a failed upload can be retried through a hosted URL. */
+        val imageBytes: ByteArray? = null,
+    ) : ImageSearchTarget {
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is DirectUpload && other.engine == engine && other.pageHtml == pageHtml)
+
+        override fun hashCode(): Int = 31 * engine.hashCode() + pageHtml.hashCode()
+    }
 
     /** Search [engine] with a URL that is already reachable by the service. */
     data class HostedUrl(
@@ -149,6 +156,7 @@ object ImageSearchUploader {
                 engine = engine,
                 baseUrl = directUploadBaseUrl(engine),
                 pageHtml = directUploadPage(engine, encoded),
+                imageBytes = bytes,
             )
         }
         // Everything else needs a reachable image URL. Yandex's own CDN is tried first because
@@ -234,6 +242,56 @@ object ImageSearchUploader {
             }
             </script></body></html>
         """.trimIndent()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Direct-upload health probe
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Markers that only appear once the engine has actually searched the uploaded picture.
+     *
+     * Bing is the important one: in some regions its upload form renders the full results
+     * shell (with all the scripts and strings that mention insights tokens) while no search
+     * ever happened, so the *data* marker `"murl":"` is what distinguishes the two cases.
+     */
+    private val resultDataMarkers = mapOf(
+        SearchEngine.Bing to listOf("\"murl\":\""),
+    )
+
+    /** True when [url] is the engine's own results page for an uploaded picture. */
+    @VisibleForTesting
+    internal fun isUploadedResultPage(engine: SearchEngine, url: String): Boolean {
+        val lower = url.lowercase()
+        return when (engine) {
+            // Lens redirects to google.com/search?vsrid=...; the bot check lands on /sorry/.
+            SearchEngine.Google -> lower.contains("vsrid") ||
+                (lower.contains("/search") && !lower.contains("sorry/index") && !lower.contains("consent"))
+            // A successful upload redirects to a detail view carrying ccid/insightsToken/mediaurl.
+            SearchEngine.Bing -> lower.contains("ccid") ||
+                lower.contains("insightstoken") ||
+                lower.contains("mediaurl")
+            // TinEye redirects to /search/<query hash>.
+            SearchEngine.TinEye -> Regex("/search[/?][a-z0-9]{8,}").containsMatchIn(lower) ||
+                lower.contains("query_hash")
+            SearchEngine.Yandex -> lower.contains("cbir_id") || lower.contains("rpt=imageview")
+            else -> true
+        }
+    }
+
+    /** True when the rendered page contains data for the uploaded picture. */
+    @VisibleForTesting
+    internal fun hasUploadedResults(engine: SearchEngine, pageText: String): Boolean {
+        val markers = resultDataMarkers[engine] ?: return true
+        return markers.any { pageText.contains(it) }
+    }
+
+    /**
+     * Clears the memoised URL so a retry after a failed direct upload is not served a stale
+     * answer. Called when the UI gives up on the direct path.
+     */
+    fun forgetCachedUrl() {
+        uploadCache.clear()
     }
 
     // ---------------------------------------------------------------------------------------

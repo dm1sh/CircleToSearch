@@ -501,6 +501,8 @@ fun CircleToSearchScreen(
     var hostedImageUrl by remember { mutableStateOf<String?>(null) }
     // Engines searched by posting the picture straight to their own upload form.
     val directUploadPages = remember { mutableStateMapOf<SearchEngine, ImageSearchTarget.DirectUpload>() }
+    // Engines whose in-WebView upload produced no results; they are retried by hosted URL.
+    val directUploadFailures = remember { mutableStateMapOf<SearchEngine, Boolean>() }
     var isLoading by remember { mutableStateOf(false) }
     
     // Desktop Mode - Per Tab
@@ -1319,6 +1321,38 @@ fun CircleToSearchScreen(
         }
     }
 
+    /**
+     * Demotes [engine] from a direct in-WebView upload to a hosted URL search.
+     *
+     * Some engines (Bing in particular) render their results shell without any actual
+     * match when the upload is rejected because of region or cookie state. Rather than
+     * showing an empty page, upload once to a temporary host and reload the tab.
+     */
+    fun fallBackToHostedSearch(engine: SearchEngine) {
+        if (engine !in directUploadPages || directUploadFailures.containsKey(engine)) return
+        directUploadFailures[engine] = true
+        android.util.Log.w("CircleToSearch", "Direct upload to ${engine.displayName} produced no results; retrying via hosted URL")
+        val bytes = directUploadPages[engine]?.imageBytes
+        directUploadPages.remove(engine)
+        scope.launch {
+            val hosted = withContext(Dispatchers.IO) {
+                bytes?.let { ImageSearchUploader.uploadToImageHost(it = it) }
+            }
+            if (hosted != null) {
+                preloadedUrls[engine] = ImageSearchUploader.urlSearchUrl(engine, hosted)
+                webViews[engine]?.let { webView ->
+                    webView.loadUrl(preloadedUrls.getValue(engine))
+                }
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    "${engine.displayName} could not search this image",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
     // Helper to create and configure WebView
     fun createWebView(ctx: android.content.Context, engine: SearchEngine): WebView {
         return WebView(ctx).apply {
@@ -1372,9 +1406,22 @@ fun CircleToSearchScreen(
             android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
 
             webViewClient = object : WebViewClient() {
-                
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    // Health probe for direct uploads: if the engine landed somewhere that is
+                    // not its results page, the picture never made it. Check the page text too,
+                    // because some engines render an empty results shell in restricted regions.
+                    if (!directUploadFailures.containsKey(engine) && view != null && url != null) {
+                        val landedWrong = !ImageSearchUploader.isUploadedResultPage(engine, url)
+                        view.evaluateJavascript(
+                            "(function(){return document.body ? document.body.innerText.slice(0, 20000) : '';})()",
+                        ) { text ->
+                            val readable = text.orEmpty()
+                            val empty = !ImageSearchUploader.hasUploadedResults(engine, readable)
+                            if (landedWrong || empty) fallBackToHostedSearch(engine)
+                        }
+                    }
                     // Inject dark mode CSS if enabled
                     if (isDarkMode) {
                         val darkModeCSS = """
@@ -1509,6 +1556,7 @@ fun CircleToSearchScreen(
                     if (activeFullScreenSearchId == null) isSearching = false
                     hostedImageUrl = null
                     directUploadPages.clear()
+                    directUploadFailures.clear()
                     searchUrl = null
                     preloadedUrls.clear()
                     initializedEngines.clear() // Reset smart loading
