@@ -34,8 +34,12 @@ android {
         applicationId = "com.dm1sh.CircleToSearch"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.1.0"
+        // Overridable from CI so a tag push produces an APK whose version matches the
+        // tag (see .github/workflows/release.yml). Defaults keep local builds stable.
+        val versionNameOverride = providers.gradleProperty("versionNameOverride").orNull
+        val versionCodeOverride = providers.gradleProperty("versionCodeOverride").orNull?.toIntOrNull()
+        versionCode = versionCodeOverride ?: 8
+        versionName = versionNameOverride ?: "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
