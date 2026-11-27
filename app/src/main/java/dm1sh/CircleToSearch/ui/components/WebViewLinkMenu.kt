@@ -17,8 +17,13 @@ import android.net.Uri
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.unit.dp
 
 /**
@@ -92,6 +97,7 @@ fun WebView.enableLinkLongPress(onLink: (WebViewLinkTarget) -> Unit) {
 }
 
 /** Bottom sheet shown after a long press on a result link. */
+@OptIn(ExperimentalMaterial3Api::class)
 @androidx.compose.runtime.Composable
 fun WebViewLinkSheet(
     target: WebViewLinkTarget,
@@ -116,7 +122,7 @@ fun WebViewLinkSheet(
                 headlineContent = { androidx.compose.material3.Text("Copy link") },
                 leadingContent = {
                     androidx.compose.material3.Icon(
-                        androidx.compose.material.icons.Icons.Default.ContentCopy,
+                        Icons.Default.ContentCopy,
                         contentDescription = null,
                     )
                 },
@@ -132,7 +138,7 @@ fun WebViewLinkSheet(
                 headlineContent = { androidx.compose.material3.Text("Open in browser") },
                 leadingContent = {
                     androidx.compose.material3.Icon(
-                        androidx.compose.material.icons.Icons.AutoMirrored.Filled.OpenInNew,
+                        Icons.AutoMirrored.Filled.OpenInNew,
                         contentDescription = null,
                     )
                 },

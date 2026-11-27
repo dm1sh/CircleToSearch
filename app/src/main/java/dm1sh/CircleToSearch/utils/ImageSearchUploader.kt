@@ -83,7 +83,7 @@ object ImageSearchUploader {
         val hostedImageUrl: String? = null,
     )
 
-    private data class YandexUpload(val cbirId: String, val imageUrl: String)
+    internal data class YandexUpload(val cbirId: String, val imageUrl: String)
 
     /** Per-selection memo so switching search tabs never re-uploads the same picture. */
     private val targetCache = ConcurrentHashMap<String, SearchTarget>()
