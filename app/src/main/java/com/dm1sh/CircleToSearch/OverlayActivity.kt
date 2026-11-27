@@ -425,6 +425,7 @@ class OverlayActivity : ComponentActivity() {
                         screenshot = currentBitmap,
                         textNodes = recognizedNodes,
                         targetLangCode = targetLangCode,
+                        fontScale = TranslationAppearance.fontScale(this@OverlayActivity),
                     )
                 }
                 when (outcome) {

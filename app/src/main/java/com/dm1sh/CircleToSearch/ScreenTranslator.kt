@@ -105,6 +105,8 @@ class ScreenTranslator(context: Context) : Closeable {
         screenshot: Bitmap,
         textNodes: List<ScreenTranslationNode>?,
         targetLangCode: String? = null,
+        // User preference from OverlayConfig: 1.0 keeps the size of the original text.
+        fontScale: Float = 1f,
     ): ScreenTranslationOutcome {
         var undeliveredBitmap: Bitmap? = null
         return try {
@@ -161,6 +163,7 @@ class ScreenTranslator(context: Context) : Closeable {
                     screenshot = screenshot,
                     translatedBlocks = translatedBlocks,
                     originalBlocks = textBlocks,
+                    fontScale = fontScale,
                 ).also { undeliveredBitmap = it.bitmap }
                 if (rendered.renderedBlockCount == 0) {
                     rendered.bitmap.recycle()

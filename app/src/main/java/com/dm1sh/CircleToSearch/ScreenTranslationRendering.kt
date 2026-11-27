@@ -8,8 +8,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import com.dm1sh.CircleToSearch.ui.components.TextNode
 import com.dm1sh.CircleToSearch.ui.components.Word
-import kotlin.math.floor
 import kotlin.math.ceil
+import kotlin.math.floor
 import android.graphics.Rect
 import android.text.Layout
 import android.text.StaticLayout
@@ -24,10 +24,22 @@ internal data class RenderedScreenTranslation(
     val textNodes: List<TextNode>,
 )
 
+/**
+ * Renders translated text back onto a copy of the screenshot.
+ *
+ * Placement rules (see [TranslationLayoutPlanner] for the numbers):
+ *  - the font starts at the size of the original text and is only ever shrunk to fit;
+ *  - the text keeps the alignment of the original block instead of being centred;
+ *  - lines start at the top of the box (plus padding) rather than being vertically centred;
+ *  - the erased background is padded around the glyphs and may be rounded;
+ *  - a block that cannot fit at the minimum legible size is left untouched and counted in
+ *    [RenderedScreenTranslation.unfittedBlockCount] instead of silently disappearing.
+ */
 internal suspend fun renderScreenTranslations(
     screenshot: Bitmap,
     translatedBlocks: List<TranslatedBlockData>,
     originalBlocks: List<TextBlockData> = emptyList(),
+    fontScale: Float = 1f,
 ): RenderedScreenTranslation {
     val coroutineContext = currentCoroutineContext()
     coroutineContext.ensureActive()
@@ -41,23 +53,39 @@ internal suspend fun renderScreenTranslations(
 
         for (block in translatedBlocks) {
             coroutineContext.ensureActive()
-            val layout = createTranslationLayout(block.translatedText, block.boundingBox) ?: continue
+            val sourceWords = block.sourceIndex
+                .takeIf { it in originalBlocks.indices }
+                ?.let { originalBlocks[it].sourceNode?.words }
+                .orEmpty()
+            val plan = TranslationLayoutPlanner.plan(
+                boxWidth = block.boundingBox.width(),
+                boxHeight = block.boundingBox.height(),
+                boxLeft = block.boundingBox.left,
+                sourceWordHeights = sourceWords.map { it.bounds.height().toInt() },
+                sourceWordLefts = sourceWords.map { it.bounds.left.toInt() },
+                sourceWordRights = sourceWords.map { it.bounds.right.toInt() },
+                fontScale = fontScale,
+            )
+            if (!plan.isRenderable) continue
+            val layout = createTranslationLayout(block.translatedText, block.boundingBox, plan)
+                ?: continue
             val dominantBgColor = getDominantEdgeColor(screenshot, block.boundingBox)
             backgroundPaint.color = dominantBgColor
+            backgroundPaint.alpha = ERASED_BACKGROUND_ALPHA
 
-            val bgRect = Rect(block.boundingBox).apply { inset(-2, -2) }
-            canvas.drawRect(bgRect, backgroundPaint)
+            drawErasedBackground(canvas, block.boundingBox, plan, backgroundPaint)
 
             layout.paint.color = getContrastColor(dominantBgColor)
+            val offsetX = block.boundingBox.left + plan.contentInsetX
+            val offsetY = block.boundingBox.top + plan.contentInsetY
             canvas.save()
             try {
-                canvas.translate(block.boundingBox.left.toFloat(),
-                    block.boundingBox.centerY() - layout.height / 2f)
+                canvas.translate(offsetX.toFloat(), offsetY.toFloat())
                 layout.draw(canvas)
             } finally {
                 canvas.restore()
             }
-            val nodes = translationLayoutNodes(layout, block.boundingBox)
+            val nodes = translationLayoutNodes(layout, offsetX, offsetY)
             if (block.sourceIndex in originalBlocks.indices) replacements[block.sourceIndex] = nodes
             else additionalNodes += nodes
             renderedCount++
@@ -75,10 +103,29 @@ internal suspend fun renderScreenTranslations(
     }
 }
 
-/** Uses the same layout and offset as drawing, including wrapping, alignment and bidi. */
-internal fun translationLayoutNodes(layout: StaticLayout, box: Rect): List<TextNode> {
+/** Erases the source text: padded box, optionally rounded, slightly translucent so the UI blinks through. */
+private fun drawErasedBackground(
+    canvas: Canvas,
+    box: Rect,
+    plan: TranslationLayoutPlan,
+    paint: Paint,
+) {
+    val padded = RectF(box)
+    padded.inset(-plan.backgroundPadding.toFloat(), -plan.backgroundPadding.toFloat())
+    if (plan.cornerRadius > 0) {
+        canvas.drawRoundRect(padded, plan.cornerRadius.toFloat(), plan.cornerRadius.toFloat(), paint)
+    } else {
+        canvas.drawRect(padded, paint)
+    }
+}
+
+/** Uses the same layout and offsets as drawing, including wrapping, alignment and bidi. */
+internal fun translationLayoutNodes(
+    layout: StaticLayout,
+    offsetX: Int,
+    offsetY: Int,
+): List<TextNode> {
     val text = layout.text.toString()
-    val offsetY = box.centerY() - layout.height / 2f
     return (0 until layout.lineCount).mapNotNull { line ->
         val start = layout.getLineStart(line)
         val end = layout.getLineEnd(line)
@@ -88,7 +135,7 @@ internal fun translationLayoutNodes(layout: StaticLayout, box: Rect): List<TextN
             layout.getSelectionPath(start + match.range.first, start + match.range.last + 1, path)
             val bounds = RectF()
             path.computeBounds(bounds, true)
-            bounds.offset(box.left.toFloat(), offsetY)
+            bounds.offset(offsetX.toFloat(), offsetY.toFloat())
             Word(match.value, index, match.range.first, match.range.last + 1, bounds)
         }.toList()
         if (words.isEmpty()) return@mapNotNull null
@@ -110,8 +157,8 @@ private fun copyMutableBitmap(screenshot: Bitmap): Bitmap {
 }
 
 /**
- * Color Sampler: iterates around BoundingBox perimeter to find dominant background color.
- * Edge cases: empty bounds, zero area, bounds outside bitmap.
+ * Colour sampler: finds the dominant background colour around the box by sampling a ring
+ * outside the glyphs (so anti-aliased letter edges do not skew the average).
  */
 private fun getDominantEdgeColor(bitmap: Bitmap, bounds: Rect): Int {
     val colorCounts = mutableMapOf<Int, Int>()
@@ -168,33 +215,53 @@ private fun getDominantEdgeColor(bitmap: Bitmap, bounds: Rect): Int {
     return colorCounts.maxByOrNull { it.value }?.key ?: Color.WHITE
 }
 
-internal fun createTranslationLayout(text: String, rect: Rect): StaticLayout? {
+/**
+ * Builds the translation layout for [rect] using [plan].
+ *
+ * The font size is [TranslationLayoutPlan.preferredFontPx] whenever the text fits and is halved
+ * down (never grown) until it does, stopping at [TranslationLayoutPlan.minFontPx]. Returns null
+ * when the block cannot hold the text at a legible size.
+ */
+internal fun createTranslationLayout(
+    text: String,
+    rect: Rect,
+    plan: TranslationLayoutPlan = TranslationLayoutPlanner.plan(rect.width(), rect.height()),
+): StaticLayout? {
     if (text.isBlank() || rect.width() <= 0 || rect.height() <= 0) return null
+    if (plan.contentWidth <= 0 || plan.contentHeight <= 0) return null
+
     fun layoutAt(size: Int): StaticLayout {
         // Each layout owns its paint; later sizing probes cannot mutate the chosen layout.
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size.toFloat() }
-        return StaticLayout.Builder.obtain(text, 0, text.length, paint, rect.width())
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setLineSpacing(0f, 1f)
+        return StaticLayout.Builder.obtain(text, 0, text.length, paint, plan.contentWidth)
+            .setAlignment(
+                when (plan.alignment) {
+                    TranslationTextAlignment.START -> Layout.Alignment.ALIGN_NORMAL
+                    TranslationTextAlignment.CENTER -> Layout.Alignment.ALIGN_CENTER
+                    TranslationTextAlignment.END -> Layout.Alignment.ALIGN_OPPOSITE
+                },
+            )
+            .setLineSpacing(0f, plan.lineSpacingMultiplier)
             .setIncludePad(false)
             .build()
     }
-    var minimum = 10
-    var maximum = 120
-    var best: StaticLayout? = null
-    while (minimum <= maximum) {
-        val size = (minimum + maximum) / 2
+
+    fun fits(layout: StaticLayout): Boolean =
+        layout.height <= plan.contentHeight &&
+            (0 until layout.lineCount).all { layout.getLineWidth(it) <= plan.contentWidth }
+
+    val preferred = plan.preferredFontPx.coerceAtLeast(plan.minFontPx)
+    layoutAt(preferred).let { if (fits(it)) return it }
+
+    // Shrink from the preferred size. A multiplicative search keeps the number of layout passes
+    // small (≈15 for 160px → 8px) and always lands on the largest fitting size.
+    var size = preferred
+    while (size > plan.minFontPx) {
+        size = (size * 0.9f).toInt().coerceAtLeast(plan.minFontPx)
         val layout = layoutAt(size)
-        val fits = layout.height <= rect.height() &&
-            (0 until layout.lineCount).all { layout.getLineWidth(it) <= rect.width() }
-        if (fits) {
-            best = layout
-            minimum = size + 1
-        } else {
-            maximum = size - 1
-        }
+        if (fits(layout)) return layout
     }
-    return best
+    return null
 }
 
 /**
@@ -219,3 +286,6 @@ private fun getContrastColor(backgroundColor: Int): Int {
     val contrastWithBlack = (luminance + 0.05) / 0.05
     return if (contrastWithBlack > contrastWithWhite) Color.BLACK else Color.WHITE
 }
+
+/** Background opacity of the erased box: high enough to hide the source glyphs, not fully opaque. */
+private const val ERASED_BACKGROUND_ALPHA = 242

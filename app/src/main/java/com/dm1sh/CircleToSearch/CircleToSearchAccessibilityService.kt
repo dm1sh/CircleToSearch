@@ -1060,7 +1060,11 @@ class CircleToSearchAccessibilityService : AccessibilityService() {
                                 var translatedBitmap: Bitmap? = null
                                 try {
                                     val outcome = ScreenTranslator(applicationContext).use { translator ->
-                                        translator.translateScreen(sourceBitmap, textNodes = null)
+                                        translator.translateScreen(
+                                            screenshot = sourceBitmap,
+                                            textNodes = null,
+                                            fontScale = TranslationAppearance.fontScale(this@CircleToSearchAccessibilityService),
+                                        )
                                     }
                                     when (outcome) {
                                         is ScreenTranslationOutcome.Translated -> {

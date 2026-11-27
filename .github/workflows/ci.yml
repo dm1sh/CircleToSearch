@@ -28,28 +28,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Repository sanity (no stale package references)
-        run: |
-          set -euo pipefail
-          status=0
-          # Source/test/AIDL trees must live under the new package only.
-          if [ -d app/src/main/java/com/akslabs ]; then
-            echo "::error::stale app/src/main/java/com/akslabs tree"
-            status=1
-          fi
-          # Everything that still mentions the old id must be an upstream attribution,
-          # not code or build configuration.
-          hits=$(grep -rIn --binary-files=without-match \
-                   --exclude-dir=.git --exclude-dir=build --exclude-dir=.gradle \
-                   'com\.akslabs\.circletosearch' . || true)
-          if [ -n "$hits" ]; then
-            echo "::error::references to the old applicationId remain"
-            echo "$hits"
-            status=1
-          fi
-          exit $status
+      - name: Static checks (fast, no Gradle)
+        run: python3 scripts/static_checks.py
 
-      - name: Kotlin compiler smoke test (JVM unit tests)
+      - name: JVM unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
   build-debug-apk:

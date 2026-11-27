@@ -47,8 +47,9 @@ class ScreenTranslationRenderingInstrumentedTest {
     fun layoutWordBoundsFollowWrappedAndRtlText() {
         val box = Rect(20, 30, 200, 200)
         for (text in listOf("First line\nSecond line", "שלום עולם\nעוד טקסט")) {
-            val layout = requireNotNull(createTranslationLayout(text, box))
-            val nodes = translationLayoutNodes(layout, box)
+            val plan = TranslationLayoutPlanner.plan(box.width(), box.height(), box.left)
+            val layout = requireNotNull(createTranslationLayout(text, box, plan))
+            val nodes = translationLayoutNodes(layout, box.left + plan.contentInsetX, box.top + plan.contentInsetY)
             assertTrue(nodes.size >= 2)
             assertEquals(text.split(Regex("\\s+")), nodes.flatMap { it.words }.map { it.text })
             nodes.forEach { node ->
