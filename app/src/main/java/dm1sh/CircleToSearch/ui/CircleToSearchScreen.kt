@@ -624,6 +624,13 @@ fun CircleToSearchScreen(
         )
     )
 
+    // The top bar (close + menu) belongs to the results browser only. While the results sheet
+    // is hidden the selection overlay shows no top bar at all.
+    val resultsSheetOpen by androidx.compose.runtime.derivedStateOf {
+        scaffoldState.bottomSheetState.currentValue != androidx.compose.material3.SheetValue.Hidden ||
+            scaffoldState.bottomSheetState.targetValue != androidx.compose.material3.SheetValue.Hidden
+    }
+
     val browserLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var browserForeground by remember(browserLifecycleOwner) {
         mutableStateOf(browserLifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
@@ -1900,11 +1907,10 @@ fun CircleToSearchScreen(
                     }
                 }
 
-            // 4. Header (Top)
-            // Once a search is running the header stays on screen: close and menu must always
-            // be reachable, including while the results sheet is expanded or half expanded.
-            // (A local, not a state write: this runs during composition.)
-            val headerVisible = isUIVisible || onOpenCamera == null
+            // 4. Header (Top) - only over the results browser.
+            // While the sheet is open the bar is always on screen, so close and menu stay
+            // reachable whether the sheet is half or fully expanded.
+            val headerVisible = resultsSheetOpen
             androidx.compose.animation.AnimatedVisibility(
                 visible = headerVisible,
                 enter = androidx.compose.animation.slideInVertically(
@@ -1919,12 +1925,13 @@ fun CircleToSearchScreen(
             ) {
                 Row(
                     modifier = Modifier
+                        // Compact and pinned to the very top: the results sheet slides up
+                        // underneath it, so a tall bar with status-bar padding would be
+                        // swallowed by the sheet's rounded edge (and swallow the taps).
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(top = 16.dp, start = 16.dp, end = 16.dp)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                         .align(Alignment.TopCenter),
-                    // Buttons are drawn over the WebView content, and the row must never be
-                    // intercepted by anything underneath it.
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -1940,7 +1947,7 @@ fun CircleToSearchScreen(
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                     }
                     Spacer(modifier = Modifier.weight(1f))
-                    if (selectedEngine.name == "Google") {
+                    if (resultsSheetOpen && selectedEngine.name == "Google") {
                         val brush = androidx.compose.ui.graphics.Brush.linearGradient(
                             colors = listOf(
                                 Color(0xFFE2E2E2), // Light gray
@@ -1949,9 +1956,11 @@ fun CircleToSearchScreen(
                             )
                         )
                         Text(
-                            text = androidx.compose.ui.res.stringResource(id = dm1sh.CircleToSearch.R.string.translate_by_google),
+                            text = androidx.compose.ui.res.stringResource(
+                                id = dm1sh.CircleToSearch.R.string.translate_by_google,
+                            ),
                             modifier = Modifier.graphicsLayer(alpha = 0.99f),
-                            style = MaterialTheme.typography.headlineMedium.copy(
+                            style = MaterialTheme.typography.titleMedium.copy(
                                 brush = brush,
                                 fontWeight = FontWeight.Black,
                                 letterSpacing = 0.5.sp
@@ -1961,7 +1970,7 @@ fun CircleToSearchScreen(
                         // Si c'est Bing, Yandex, etc., on garde le texte stylé d'origine
                         Text(
                             text = selectedEngine.name,
-                            style = MaterialTheme.typography.headlineMedium.copy(
+                            style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )

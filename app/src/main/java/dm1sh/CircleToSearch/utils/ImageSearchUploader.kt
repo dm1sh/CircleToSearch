@@ -110,9 +110,12 @@ object ImageSearchUploader {
         // per-upload catch reported as "upload failed" - the blank Google/TinEye tabs.
         val target = withContext(Dispatchers.IO) {
             when (engine) {
-            // Direct uploads first; a hosted URL is the second chance, because a blank tab
-            // is worse than a slightly different search URL.
-            SearchEngine.Google -> googleLensUpload(bytes, bitmap.width, bitmap.height)
+            // Google first asks Lens to fetch a hosted URL: Lens then stores its own copy,
+            // which the results page can actually show. Uploading the bytes here instead
+            // yields a `vsrid` that only the uploading request may read - the WebView gets a
+            // broken thumbnail and AI mode answers "the uploaded file expired".
+            SearchEngine.Google -> googleLensByUrl(bytes, onHostedImage)
+                ?: googleLensUpload(bytes, bitmap.width, bitmap.height)
                 ?: hostedFallback(engine, bytes, onHostedImage)
             SearchEngine.TinEye -> tinEyeUpload(bytes)
                 ?: hostedFallback(engine, bytes, onHostedImage)
@@ -149,6 +152,49 @@ object ImageSearchUploader {
         return target
     }
 
+    /**
+     * Google Lens search where Lens fetches the picture itself
+     * (`lens.google.com/uploadbyurl?url=…` -> `303` with a `vsrid` results URL).
+     */
+    private suspend fun googleLensByUrl(
+        imageBytes: ByteArray,
+        onHostedImage: (String) -> Unit,
+    ): SearchTarget? {
+        val hosted = hostedImageUrl(imageBytes) ?: return null
+        onHostedImage(hosted)
+        return try {
+            val url = URL("https://lens.google.com/uploadbyurl?url=${URLEncoder.encode(hosted, "UTF-8")}")
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = TIMEOUT
+                readTimeout = TIMEOUT
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Cookie", GOOGLE_CONSENT_COOKIE)
+            }
+            try {
+                val code = connection.responseCode
+                val location = connection.getHeaderField("Location")
+                Log.d(TAG, "Google Lens by URL: HTTP $code, Location=${location?.take(60)}")
+                if (code in 300..399 && location != null) {
+                    SearchTarget(SearchEngine.Google, absoluteGoogleUrl(location), hosted)
+                } else {
+                    null
+                }
+            } finally {
+                connection.disconnect()
+            }
+        } catch (error: InterruptedIOException) {
+            Log.w(TAG, "Google Lens by URL timed out", error)
+            null
+        } catch (error: android.os.NetworkOnMainThreadException) {
+            throw IllegalStateException("Google Lens lookup must run off the main thread", error)
+        } catch (error: Exception) {
+            Log.w(TAG, "Google Lens by URL failed", error)
+            null
+        }
+    }
+
     /** Hosted-URL search for [engine], used when its own upload endpoint fails. */
     private suspend fun hostedFallback(
         engine: SearchEngine,
@@ -164,6 +210,7 @@ object ImageSearchUploader {
     /** Clears memoised targets; called when the selection changes. */
     fun clearCache() {
         targetCache.clear()
+        hostedCache.clear()
         lastYandexCbirId = null
     }
 
@@ -304,8 +351,19 @@ object ImageSearchUploader {
     // Hosting
     // ---------------------------------------------------------------------------------------
 
+    /** One hosted copy per encoded image, reused by every engine in the same search. */
+    private val hostedCache = ConcurrentHashMap<String, String>()
+
     /** Yandex CDN first (no third party), uguu.se as a short-lived fallback. */
     private suspend fun hostedImageUrl(imageBytes: ByteArray): String? {
+        val key = "${imageBytes.size}:${imageBytes.contentHashCode()}"
+        hostedCache[key]?.let { return it }
+        val uploaded = uploadToHosts(imageBytes)
+        if (uploaded != null) hostedCache[key] = uploaded
+        return uploaded
+    }
+
+    private suspend fun uploadToHosts(imageBytes: ByteArray): String? {
         withContext(Dispatchers.IO) { yandexUpload(imageBytes) }?.let { yandex ->
             lastYandexCbirId = yandex.cbirId.ifBlank { null }
             if (yandex.imageUrl.isNotBlank()) return yandex.imageUrl
