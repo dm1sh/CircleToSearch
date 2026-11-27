@@ -7,6 +7,34 @@ All notable changes to this fork, newest first. The fork starts from
 Changes made in Art-ovv's fork before that point are documented in the README section
 "Changes since upstream v0.5" and are not repeated here.
 
+## v1.2.1 - 2026-11-27
+
+`versionCode` 10, `versionName` 1.2.1. Supersedes v1.2.0, whose APKs were built before the
+upload-recovery work below; v1.2.0 also shipped without the `LICENSE` file.
+
+### Image search
+
+- A direct in-WebView upload that silently produces no results is now detected and
+  recovered. Bing, in particular, answers a rejected upload with its full results shell
+  containing no `insightsToken`, `ccid`, or `murl` data - an empty page that otherwise
+  looks like a successful search. Each direct-upload tab probes its landing URL and page
+  content in `onPageFinished` and, on failure, is demoted exactly once to a hosted-URL
+  search in the same tab (Yandex CDN first, Litterbox second), with a toast if no host is
+  reachable.
+- Google's bot check at `/sorry/index?continue=...` embeds the intended results URL, so it
+  is now excluded before any results-URL pattern is matched.
+- `uploadBytes(ByteArray)` retries a failed direct upload with the JPEG that was already
+  encoded for the generated page, instead of re-encoding the bitmap.
+
+### Licensing and documentation
+
+- `LICENSE` (GPL-3.0) added to the repository.
+- README credits name both AKS-Labs (original application) and Art-ovv (the fork this is
+  based on) and say what each contributes, plus the third-party licenses that stay with
+  their components.
+- `CHANGELOG.md` added, and the README points at it for the changes made specifically in
+  this fork.
+
 ## v1.2.0 - 2026-11-27
 
 First tagged release of this fork. Signed APKs are published from the tag by

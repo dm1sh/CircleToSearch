@@ -38,8 +38,8 @@ android {
         // tag (see .github/workflows/release.yml). Defaults keep local builds stable.
         val versionNameOverride = providers.gradleProperty("versionNameOverride").orNull
         val versionCodeOverride = providers.gradleProperty("versionCodeOverride").orNull?.toIntOrNull()
-        versionCode = versionCodeOverride ?: 9
-        versionName = versionNameOverride ?: "1.2.0"
+        versionCode = versionCodeOverride ?: 10
+        versionName = versionNameOverride ?: "1.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         

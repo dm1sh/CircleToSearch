@@ -123,7 +123,7 @@ cd CircleToSearch
 
 Every push is built by GitHub Actions (`.github/workflows/ci.yml`): static checks,
 JVM unit tests, and two debug APKs uploaded as workflow artifacts. Tagging a commit
-(`git tag v1.2.0 && git push --tags`) builds and signs a release APK with the keystore
+(`git tag v1.2.1 && git push origin v1.2.1`) builds and signs a release APK with the keystore
 stored in the repository's Actions secrets (`ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), so local
 keystore files are never needed and never committed.
@@ -193,6 +193,9 @@ install test packages on the selected device:
   upload is unavailable. The last-resort Litterbox copy expires after one hour.
 
 ## Credits and license
+
+Android package: `dm1sh.CircleToSearch` (namespace and applicationId), version name
+`1.2.1`, version code `10`.
 
 This application is a derivative of two GPL-3.0 projects and keeps their licensing
 terms intact:

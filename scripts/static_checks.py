@@ -187,6 +187,35 @@ def check_release_signing() -> None:
         fail("app/build.gradle.kts: the release build type has no signing config")
 
 
+def check_version_consistency() -> None:
+    """versionName/versionCode, the README and the newest CHANGELOG entry must agree."""
+    build = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+    name = re.search(r'versionName\s*=\s*versionNameOverride\s*\?:\s*"([^"]+)"', build)
+    code = re.search(r'versionCode\s*=\s*versionCodeOverride\s*\?:\s*(\d+)', build)
+    if not name or not code:
+        fail("app/build.gradle.kts: versionName/versionCode defaults not found")
+        return
+    version, version_code = name.group(1), int(code.group(1))
+
+    heading = re.search(r"^## v?([0-9]+\.[0-9]+\.[0-9]+)", changelog, re.MULTILINE)
+    if not heading:
+        fail("CHANGELOG.md: no '## vX.Y.Z' heading found")
+        return
+    if heading.group(1) != version:
+        fail(
+            f"CHANGELOG.md: newest entry is {heading.group(1)!r} but "
+            f"app/build.gradle.kts says {version!r} (bump both, and bump versionCode)",
+        )
+
+    if f"`{version}`" not in readme:
+        fail(f"README.md: does not mention the current version name {version!r}")
+    if f"`{version_code}`" not in readme:
+        fail(f"README.md: does not mention the current version code {version_code}")
+
+
 def check_resources() -> None:
     res = ROOT / "app/src/main/res"
     defined_strings: set[str] = set()
@@ -242,6 +271,7 @@ def main() -> int:
     check_old_package()
     check_application_id()
     check_release_signing()
+    check_version_consistency()
     check_resources()
     check_conflict_markers()
 
