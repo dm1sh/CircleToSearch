@@ -187,7 +187,7 @@ object ImageSearchUploader {
      * The page is generated locally (injected into the results WebView or loaded in a hidden
      * WebView), so no third-party URL is ever involved.
      */
-    fun directUploadPage(engine: SearchEngine, image: EncodedImage): String {
+    internal fun directUploadPage(engine: SearchEngine, image: EncodedImage): String {
         val (action, extraFields, fileField) = when (engine) {
             SearchEngine.Google -> Triple(
                 "https://lens.google.com/v3/upload?st=${System.currentTimeMillis()}&ep=ccm&re=df&hl=en",
@@ -350,7 +350,7 @@ object ImageSearchUploader {
     var LOG_LAST_YANDEX_CBIR: String? = null
         private set
 
-    private fun litterboxUploadWithRetry(imageBytes: ByteArray): String? {
+    private suspend fun litterboxUploadWithRetry(imageBytes: ByteArray): String? {
         repeat(RETRIES) { attempt ->
             try {
                 val result = runInterruptible(Dispatchers.IO) { uploadToLitterbox(imageBytes) }
@@ -442,7 +442,8 @@ object ImageSearchUploader {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun Bitmap.cacheKey(): String = "${width}x${height}:${byteCount}:${generationId}"
+    private fun Bitmap.cacheKey(): String =
+        "${width}x${height}:${allocationByteCount}:${generationId}"
 
     /** Rough progress hint for the UI: how big the payload will be, in KiB. */
     fun estimatedUploadKb(bitmap: Bitmap): Int {
