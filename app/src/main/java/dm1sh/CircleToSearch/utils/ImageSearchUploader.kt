@@ -112,13 +112,29 @@ object ImageSearchUploader {
      * Uploads [bitmap] and returns a public https URL, or null when every host failed.
      * Prefers Yandex's own CDN (fast, no third-party host) and falls back to Litterbox.
      */
-    suspend fun uploadToImageHost(bitmap: Bitmap, cacheKey: String? = null): String? {
-        val key = cacheKey ?: bitmap.cacheKey()
+    suspend fun uploadToImageHost(bitmap: Bitmap): String? {
+        val key = bitmap.cacheKey()
         uploadCache[key]?.let {
             Log.d(TAG, "Reusing cached image URL")
             return it
         }
         val bytes = encodeForUpload(bitmap) ?: return null
+        return uploadEncodedImage(bytes, key)
+    }
+
+    /**
+     * Same as [uploadToImageHost], for an already-encoded payload.
+     *
+     * Used when a direct in-WebView upload turned out to be rejected: the bytes are already
+     * in hand, so they are not re-encoded.
+     */
+    suspend fun uploadBytes(imageBytes: ByteArray): String? {
+        val key = "bytes:${imageBytes.size}:${imageBytes.contentHashCode()}"
+        uploadCache[key]?.let { return it }
+        return uploadEncodedImage(imageBytes, key)
+    }
+
+    private suspend fun uploadEncodedImage(bytes: ByteArray, key: String): String? {
         val url = withContext(Dispatchers.IO) {
             yandexUpload(bytes)?.imageUrl ?: litterboxUploadWithRetry(bytes)
         } ?: return null

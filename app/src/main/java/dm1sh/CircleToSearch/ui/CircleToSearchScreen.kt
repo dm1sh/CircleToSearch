@@ -1336,7 +1336,7 @@ fun CircleToSearchScreen(
         directUploadPages.remove(engine)
         scope.launch {
             val hosted = withContext(Dispatchers.IO) {
-                bytes?.let { image -> ImageSearchUploader.uploadToImageHost(image) }
+                bytes?.let { image -> ImageSearchUploader.uploadBytes(image) }
             }
             if (hosted != null) {
                 preloadedUrls[engine] = ImageSearchUploader.urlSearchUrl(engine, hosted)
