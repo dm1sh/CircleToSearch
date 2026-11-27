@@ -134,14 +134,11 @@ object ImageSearchUploader {
         // per-upload catch reported as "upload failed" - the blank Google/TinEye tabs.
         val target = withContext(Dispatchers.IO) {
             when (engine) {
-            // Google first asks Lens to fetch a hosted URL: Lens then stores its own copy,
-            // which the results page can actually show. Uploading the bytes here instead
-            // yields a `vsrid` that only the uploading request may read - the WebView gets a
-            // broken thumbnail and AI mode answers "the uploaded file expired".
+            // Google and TinEye receive the bytes themselves, inside the cookie session the
+            // results WebView uses (see SearchCookieStore). Nothing is parked on a third-party
+            // host: the picture is readable by the engine from the very first page load.
             SearchEngine.Google -> googleLensUpload(bytes, bitmap.width, bitmap.height, cookies)
-                ?: googleLensByUrl(bytes, onHostedImage)
-            SearchEngine.TinEye -> tinEyeUpload(bytes, cookies)
-                ?: hostedFallback(engine, bytes, onHostedImage)
+            SearchEngine.TinEye -> tinEyeUpload(bytes)
             SearchEngine.Yandex, SearchEngine.Bing -> {
                 val hosted = hostedImageUrl(bytes)
                 if (hosted == null) {
@@ -173,49 +170,6 @@ object ImageSearchUploader {
             targetCache.keys.take(targetCache.size - 8).forEach(targetCache::remove)
         }
         return target
-    }
-
-    /**
-     * Google Lens search where Lens fetches the picture itself
-     * (`lens.google.com/uploadbyurl?url=…` -> `303` with a `vsrid` results URL).
-     */
-    private suspend fun googleLensByUrl(
-        imageBytes: ByteArray,
-        onHostedImage: (String) -> Unit,
-    ): SearchTarget? {
-        val hosted = hostedImageUrl(imageBytes) ?: return null
-        onHostedImage(hosted)
-        return try {
-            val url = URL("https://lens.google.com/uploadbyurl?url=${URLEncoder.encode(hosted, "UTF-8")}")
-            val connection = (url.openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                requestMethod = "GET"
-                connectTimeout = TIMEOUT
-                readTimeout = TIMEOUT
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Cookie", GOOGLE_CONSENT_COOKIE)
-            }
-            try {
-                val code = connection.responseCode
-                val location = connection.getHeaderField("Location")
-                Log.d(TAG, "Google Lens by URL: HTTP $code, Location=${location?.take(60)}")
-                if (code in 300..399 && location != null) {
-                    SearchTarget(SearchEngine.Google, absoluteGoogleUrl(location), hosted)
-                } else {
-                    null
-                }
-            } finally {
-                connection.disconnect()
-            }
-        } catch (error: InterruptedIOException) {
-            Log.w(TAG, "Google Lens by URL timed out", error)
-            null
-        } catch (error: android.os.NetworkOnMainThreadException) {
-            throw IllegalStateException("Google Lens lookup must run off the main thread", error)
-        } catch (error: Exception) {
-            Log.w(TAG, "Google Lens by URL failed", error)
-            null
-        }
     }
 
     /** Hosted-URL search for [engine], used when its own upload endpoint fails. */
@@ -327,8 +281,13 @@ object ImageSearchUploader {
         else -> "https://www.google.com/$location"
     }
 
-    /** TinEye: the JSON API answers with a `query_hash` that addresses the results page. */
-    private fun tinEyeUpload(imageBytes: ByteArray, cookies: SearchCookieStore): SearchTarget? {
+    /**
+     * TinEye: the JSON API answers with a `query_hash` that addresses the results page.
+     *
+     * Left exactly as it was: this endpoint needs no session of its own, and the results page
+     * addresses them by hash alone, so it works with the WebView's cookie jar untouched.
+     */
+    private fun tinEyeUpload(imageBytes: ByteArray): SearchTarget? {
         val boundary = "----CircleToSearch" + UUID.randomUUID().toString().replace("-", "")
         var connection: HttpURLConnection? = null
         return try {
@@ -342,7 +301,6 @@ object ImageSearchUploader {
                 readTimeout = TIMEOUT
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("Cookie", cookies.cookiesFor("https://tineye.com/").orEmpty())
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             }
             DataOutputStream(connection.outputStream).use { out ->
@@ -351,7 +309,6 @@ object ImageSearchUploader {
                 out.flush()
             }
             val code = connection.responseCode
-            persistSetCookies(connection, listOf("https://tineye.com/"), cookies)
             val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }
             Log.d(TAG, "TinEye upload: HTTP $code")

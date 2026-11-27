@@ -1837,7 +1837,7 @@ fun CircleToSearchScreen(
             }
 
             // 2. Gradient Border Layer (Overlaying screenshot, clipped to rounded corners)
-            if (showGradientBorder && (onOpenCamera == null || isSearching)) {
+            if (showGradientBorder && (onOpenCamera == null || isSearching) && !resultsSheetOpen) {
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isUIVisible,
                     enter = androidx.compose.animation.fadeIn(animationSpec = tween(700))
@@ -1912,228 +1912,229 @@ fun CircleToSearchScreen(
                     }
                 }
 
-            // 4. Header (Top) - only over the results browser.
-            // While the sheet is open the bar is always on screen, so close and menu stay
-            // reachable whether the sheet is half or fully expanded.
-            val headerVisible = resultsSheetOpen
-            androidx.compose.animation.AnimatedVisibility(
-                visible = headerVisible,
-                enter = androidx.compose.animation.slideInVertically(
-                    initialOffsetY = { -it }, // Commence au-dessus de l'écran (-100%)
-                    animationSpec = tween(500, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ),
-                exit = androidx.compose.animation.slideOutVertically(
-                    targetOffsetY = { -it },
-                    animationSpec = tween(300)
-                ),
-                modifier = Modifier.align(Alignment.TopCenter).zIndex(2600f)
+        // 4. Header (Top) - only over the results browser.
+        // While the sheet is open the bar is always on screen, so close and menu stay
+        // reachable whether the sheet is half or fully expanded.
+        val headerVisible = resultsSheetOpen
+        androidx.compose.animation.AnimatedVisibility(
+            visible = headerVisible,
+            enter = androidx.compose.animation.slideInVertically(
+                initialOffsetY = { -it }, // Commence au-dessus de l'écran (-100%)
+                animationSpec = tween(500, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ),
+            exit = androidx.compose.animation.slideOutVertically(
+                targetOffsetY = { -it },
+                animationSpec = tween(300)
+            ),
+            modifier = Modifier.align(Alignment.TopCenter).zIndex(2600f)
+        ) {
+            Row(
+                modifier = Modifier
+                    // Compact and pinned to the very top: the results sheet slides up
+                    // underneath it, so a tall bar with status-bar padding would be
+                    // swallowed by the sheet's rounded edge (and swallow the taps).
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .align(Alignment.TopCenter),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        // Compact and pinned to the very top: the results sheet slides up
-                        // underneath it, so a tall bar with status-bar padding would be
-                        // swallowed by the sheet's rounded edge (and swallow the taps).
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .align(Alignment.TopCenter),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick =
-                            {
-                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                onClose()
-                            },
-                        modifier = Modifier
-                            .background(Color.Gray.copy(alpha = 0.5f), CircleShape)
-                            .size(40.dp)
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (resultsSheetOpen && selectedEngine.name == "Google") {
-                        val brush = androidx.compose.ui.graphics.Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFFE2E2E2), // Light gray
-                                Color(0xFFFFFFFF), // Pure white
-                                Color(0xFFA5C8FF)  // Soft subtle blue accent
-                            )
-                        )
-                        Text(
-                            text = androidx.compose.ui.res.stringResource(
-                                id = dm1sh.CircleToSearch.R.string.translate_by_google,
-                            ),
-                            modifier = Modifier.graphicsLayer(alpha = 0.99f),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                brush = brush,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 0.5.sp
-                            )
-                        )
-                    } else {
-                        // Si c'est Bing, Yandex, etc., on garde le texte stylé d'origine
-                        Text(
-                            text = selectedEngine.name,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        )
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Action Button (Menu)
-                    Box(
-                        modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-                            .size(40.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        var showMenu by remember { mutableStateOf(false) }
-                        IconButton(onClick = {
+                IconButton(
+                    onClick =
+                        {
                             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            showMenu = true
-                        }) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = "Menu",
-                                tint = Color.White
-                            )
-                        }
+                            onClose()
+                        },
+                    modifier = Modifier
+                        .background(Color.Gray.copy(alpha = 0.5f), CircleShape)
+                        .size(40.dp)
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                if (resultsSheetOpen && selectedEngine.name == "Google") {
+                    val brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFE2E2E2), // Light gray
+                            Color(0xFFFFFFFF), // Pure white
+                            Color(0xFFA5C8FF)  // Soft subtle blue accent
+                        )
+                    )
+                    Text(
+                        text = androidx.compose.ui.res.stringResource(
+                            id = dm1sh.CircleToSearch.R.string.translate_by_google,
+                        ),
+                        modifier = Modifier.graphicsLayer(alpha = 0.99f),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            brush = brush,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.5.sp
+                        )
+                    )
+                } else {
+                    // Si c'est Bing, Yandex, etc., on garde le texte stylé d'origine
+                    Text(
+                        text = selectedEngine.name,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
 
-                        androidx.compose.material3.DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-                            tonalElevation = 6.dp
-                        ) {
-                            val isDesktop = isDesktop(selectedEngine)
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(if (isDesktop) "Mobile Mode" else "Desktop Mode") },
-                                leadingIcon = {
-                                    Icon(
-                                        if (isDesktop) Icons.Default.Smartphone else Icons.Default.DesktopWindows,
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    val newSet = desktopModeEngines.toMutableSet()
-                                    if (newSet.contains(selectedEngine)) {
-                                        newSet.remove(selectedEngine)
-                                    } else {
-                                        newSet.add(selectedEngine)
-                                    }
-                                    desktopModeEngines = newSet
-                                    showMenu = false
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(if (isDarkMode) "Light Mode" else "Dark Mode") },
-                                leadingIcon = {
-                                    Icon(
-                                        if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    isDarkMode = !isDarkMode
-                                    showMenu = false
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(if (showGradientBorder) "Hide Border" else "Show Border") },
-                                leadingIcon = {
-                                    Icon(Icons.Default.BorderOuter, contentDescription = null)
-                                },
-                                onClick = {
-                                    showGradientBorder = !showGradientBorder
-                                    showMenu = false
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text("Refresh") },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Refresh, contentDescription = null)
-                                },
-                                onClick = {
-                                    webViews[selectedEngine]?.reload()
-                                    showMenu = false
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text("Copy URL") },
-                                leadingIcon = {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null)
-                                },
-                                onClick = {
-                                    if (searchUrl != null) {
-                                        val clipboard =
-                                            context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                        val clip = android.content.ClipData.newPlainText(
-                                            "Search URL",
-                                            searchUrl
-                                        )
-                                        clipboard.setPrimaryClip(clip)
-                                    }
-                                    showMenu = false
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text("Open in Browser") },
-                                leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
-                                },
-                                onClick = {
-                                    val currentUrl = webViews[selectedEngine]?.url ?: searchUrl
-                                    if (currentUrl != null) {
-                                        try {
-                                            val intent = android.content.Intent(
-                                                android.content.Intent.ACTION_VIEW,
-                                                android.net.Uri.parse(currentUrl)
-                                            )
-                                            context.startActivity(intent)
-                                        } catch (e: Exception) {
-                                            android.util.Log.e(
-                                                "CircleToSearch",
-                                                "Failed to open browser",
-                                                e
-                                            )
-                                        }
-                                    }
-                                    showMenu = false
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("Translation Target") },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.Translate, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showTranslationLangDialog = true
-                                        showMenu = false
-                                    }
+                // Action Button (Menu)
+                Box(
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.35f), CircleShape)
+                        .size(40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    var showMenu by remember { mutableStateOf(false) }
+                    IconButton(onClick = {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        showMenu = true
+                    }) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "Menu",
+                            tint = Color.White
+                        )
+                    }
+
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false },
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                        tonalElevation = 6.dp
+                    ) {
+                        val isDesktop = isDesktop(selectedEngine)
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(if (isDesktop) "Mobile Mode" else "Desktop Mode") },
+                            leadingIcon = {
+                                Icon(
+                                    if (isDesktop) Icons.Default.Smartphone else Icons.Default.DesktopWindows,
+                                    contentDescription = null
                                 )
-                            if (onOpenSettings != null) {
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("Settings") },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.Settings, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showMenu = false
-                                        onOpenSettings()
-                                    }
-                                )
+                            },
+                            onClick = {
+                                val newSet = desktopModeEngines.toMutableSet()
+                                if (newSet.contains(selectedEngine)) {
+                                    newSet.remove(selectedEngine)
+                                } else {
+                                    newSet.add(selectedEngine)
+                                }
+                                desktopModeEngines = newSet
+                                showMenu = false
                             }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(if (isDarkMode) "Light Mode" else "Dark Mode") },
+                            leadingIcon = {
+                                Icon(
+                                    if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                isDarkMode = !isDarkMode
+                                showMenu = false
+                            }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(if (showGradientBorder) "Hide Border" else "Show Border") },
+                            leadingIcon = {
+                                Icon(Icons.Default.BorderOuter, contentDescription = null)
+                            },
+                            onClick = {
+                                showGradientBorder = !showGradientBorder
+                                showMenu = false
+                            }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Refresh") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Refresh, contentDescription = null)
+                            },
+                            onClick = {
+                                webViews[selectedEngine]?.reload()
+                                showMenu = false
+                            }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Copy URL") },
+                            leadingIcon = {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null)
+                            },
+                            onClick = {
+                                if (searchUrl != null) {
+                                    val clipboard =
+                                        context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    val clip = android.content.ClipData.newPlainText(
+                                        "Search URL",
+                                        searchUrl
+                                    )
+                                    clipboard.setPrimaryClip(clip)
+                                }
+                                showMenu = false
+                            }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Open in Browser") },
+                            leadingIcon = {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                            },
+                            onClick = {
+                                val currentUrl = webViews[selectedEngine]?.url ?: searchUrl
+                                if (currentUrl != null) {
+                                    try {
+                                        val intent = android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse(currentUrl)
+                                        )
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        android.util.Log.e(
+                                            "CircleToSearch",
+                                            "Failed to open browser",
+                                            e
+                                        )
+                                    }
+                                }
+                                showMenu = false
+                            }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Translation Target") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Translate, contentDescription = null)
+                                },
+                                onClick = {
+                                    showTranslationLangDialog = true
+                                    showMenu = false
+                                }
+                            )
+                        if (onOpenSettings != null) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Settings") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Settings, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    onOpenSettings()
+                                }
+                            )
                         }
                     }
                 }
             }
-            // 5. Main actions
+        }
+
+        // 5. Main actions
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = isUIVisible,
+                visible = isUIVisible && !resultsSheetOpen,
                 enter = slideInVertically(
                     initialOffsetY = { it }, // slides up from below
                     animationSpec = tween(300, easing = androidx.compose.animation.core.CubicBezierEasing(0f, 0f, 0.2f, 1f))

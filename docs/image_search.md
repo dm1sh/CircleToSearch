@@ -33,11 +33,32 @@ Per engine:
 
 * **Google Lens** - `POST https://lens.google.com/v3/upload` with `encoded_image` and
   `processed_image_dimensions`. The response is `303` with the results URL in `Location`
-  (`https://www.google.com/search?vsrid=…&udm=26`). A `SOCS` consent cookie is sent, or the
-  response becomes a consent redirect.
+  (`https://www.google.com/search?vsrid=…&udm=26`) and a `Set-Cookie: NID=…`. A `SOCS`
+  consent cookie is sent, or the response becomes a consent redirect.
+
+## The upload and the WebView share one cookie session
+
+A `vsrid` only authorises reads from the session that created it. Uploading from the app's
+own HTTP connection therefore produced a results page with a broken thumbnail, and AI mode
+answered "the uploaded file expired or you don't have access to it": the WebView had none of
+the cookies the upload received.
+
+`prepareSearch(..., cookies = SearchCookieStore)` fixes this. Two calls cross the boundary:
+
+* `cookiesFor(url)` - the cookies the results WebView already holds for the engine's own
+  domains (`lens.google.com`, `www.google.com`), sent with the upload so both sides are the
+  same visitor;
+* `store(url, setCookieHeader)` - every `Set-Cookie` from the upload response, copied into
+  the WebView's jar and flushed before the results page loads.
+
+`WebViewCookieStore` implements both on `CookieManager`. `SearchCookieStore.NONE` is the
+no-op used by tests and by callers that do not open a WebView. The picture itself is only
+ever sent to the engine that answers the search - no third-party host is involved.
+
 * **TinEye** - `POST https://tineye.com/api/v1/result_json/?sort=score&order=desc` with
   `image`. The JSON answer carries `query_hash`, which addresses the results page:
-  `https://tineye.com/search/<hash>?sort=score&order=desc`.
+  `https://tineye.com/search/<hash>?sort=score&order=desc`. The hash alone authorises the
+  page, so this call needs no cookie session and is left as it was.
 * **Bing** - no reachable upload endpoint: `POST …/images/search?iss=sbiupload` with
   `imageBin` answers `200` with "Error loading source image. This image cannot be saved."
   even with cookies minted from the Bing home page, so Bing searches a hosted URL

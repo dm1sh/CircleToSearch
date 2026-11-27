@@ -11,21 +11,32 @@ Changes made in Art-ovv's fork before that point are documented in the README se
 
 ### Fixed
 
+- **Google results showed a broken image and AI mode said "the uploaded file expired".** The
+  upload used its own HTTP session, so the WebView that opened the results page had no
+  cookie tying it to the uploaded picture. Google answers the Lens upload with
+  `Set-Cookie: NID=…` and checks the `vsrid` against it. The uploader now shares the
+  WebView's cookie jar in both directions (`SearchCookieStore` / `WebViewCookieStore`): the
+  upload sends the cookies the WebView already has, and every `Set-Cookie` from the upload
+  response is stored in that jar before the results page loads. The picture is uploaded
+  directly, with no third-party host, and is readable from the first page load.
+- The close/three-dots bar no longer appears while the results browser is closed, and the
+  selection UI (gradient border and action bar) is hidden while the browser is open, so
+  nothing draws a stray edge across that bar's buttons.
+- `gradlew` is executable again in the repository.
 - **Black screen on the first image search.** The direct upload ran inside the results
   WebView and could not submit a multipart form from a generated page, so the tab sat on
   the local page. Every engine is now uploaded to from the app and the tab loads the real
   results URL (Google Lens `vsrid`, TinEye `query_hash`, Yandex `cbir_id`, Bing via a
   hosted URL). See `docs/image_search.md`.
 - Litterbox, the image-host fallback, now answers `500`; uguu.se replaces it.
-- The results header (close and dots) is always visible and tappable, including while the
-  results sheet is expanded or half expanded.
+- The results header (close and dots) stays visible and tappable while the results sheet is
+  open, at any height; it is hidden once the sheet is closed.
 
 ### Changed
 
-- Settings has a single entry point: the launcher gear opens the full settings screen
-  (search method, smart chips, engine order, overlay hot zones, browser behaviour, OCR
-  language packs). The browser's dots menu no longer carries a Settings item, and engine
-  order changes apply to an overlay that is already running.
+- Settings opens the full settings screen (search method, smart chips, engine order, overlay
+  hot zones, browser behaviour, OCR language packs) from both the launcher gear and the
+  browser's dots menu, and engine order changes apply to an overlay that is already running.
 
 ### Added
 
