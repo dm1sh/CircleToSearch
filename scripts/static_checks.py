@@ -160,6 +160,33 @@ def check_application_id() -> None:
             fail(f"app/build.gradle.kts: {key} is {m.group(1)!r}, expected {EXPECTED_APP_ID!r}")
 
 
+SIGNING_SECRETS = {
+    "ANDROID_KEYSTORE_BASE64",
+    "ANDROID_KEYSTORE_PASSWORD",
+    "ANDROID_KEY_ALIAS",
+    "ANDROID_KEY_PASSWORD",
+}
+
+
+def check_release_signing() -> None:
+    """The release workflow and app/build.gradle.kts must agree on the signing contract."""
+    release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    build = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+
+    for secret in re.findall(r"secrets\.([A-Z0-9_]+)", release):
+        if secret not in SIGNING_SECRETS:
+            fail(f".github/workflows/release.yml: unexpected secret {secret}")
+
+    for env_name in ("KEYSTORE_FILE", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
+        if env_name not in build:
+            fail(f"app/build.gradle.kts: signing env {env_name} is never read")
+        if f"{env_name}:" not in release:
+            fail(f".github/workflows/release.yml: signing env {env_name} is never set")
+
+    if "signingConfigs" not in build or "signingConfig = signingConfigs" not in build:
+        fail("app/build.gradle.kts: the release build type has no signing config")
+
+
 def check_resources() -> None:
     res = ROOT / "app/src/main/res"
     defined_strings: set[str] = set()
@@ -214,6 +241,7 @@ def main() -> int:
     check_balance()
     check_old_package()
     check_application_id()
+    check_release_signing()
     check_resources()
     check_conflict_markers()
 
