@@ -19,26 +19,29 @@ never handed to a third-party file host. Yandex is uploaded from the app because
 reverse-image endpoint answers with JSON (`cbirId`, plus an `originalImageUrl` on
 `avatars.mds.yandex.net`) instead of a redirect.
 
-## Direct upload from a WebView
+## Uploads from the app, not from the WebView
 
-`ImageSearchUploader.directUploadPage()` builds a small self-submitting HTML page:
+Every engine is uploaded to over plain HTTP from the app; the WebView only loads the
+finished results URL.
 
-1. the JPEG is Base64-encoded once and embedded as a string literal;
-2. the page decodes it into a `File` via `atob` + `DataTransfer`;
-3. the file is attached to a hidden `<input type=file>` in a multipart form;
-4. the form posts to the engine's upload endpoint.
+> **Why not from inside the WebView?** An earlier version generated an HTML page that
+> base64-decoded the JPEG and submitted a multipart form from a `data:` document loaded
+> with `loadDataWithBaseURL`. Chromium refuses that navigation, so the tab stayed on the
+> local page - the black screen reported on the first search. Do not reintroduce it.
 
-The tab loads that page with
-`WebView.loadDataWithBaseURL(engineOrigin, html, "text/html", "UTF-8", null)`.
-The base URL is the engine's own origin (`https://lens.google.com/`,
-`https://www.bing.com/`, `https://tineye.com/`), which makes the injected page
-same-site with the engine's cookies and keeps the POST a first-party request. After the
-POST the WebView follows the engine's redirect to its normal results page, so history,
-back navigation, and pull-to-refresh keep working.
+Per engine:
 
-WebView settings stay as before: JavaScript, DOM storage, no file/content access, no
-universal access from file URLs, and `MIXED_CONTENT_NEVER_ALLOW`. The generated page is
-loaded in memory, so no file permissions are involved.
+* **Google Lens** - `POST https://lens.google.com/v3/upload` with `encoded_image` and
+  `processed_image_dimensions`. The response is `303` with the results URL in `Location`
+  (`https://www.google.com/search?vsrid=…&udm=26`). A `SOCS` consent cookie is sent, or the
+  response becomes a consent redirect.
+* **TinEye** - `POST https://tineye.com/api/v1/result_json/?sort=score&order=desc` with
+  `image`. The JSON answer carries `query_hash`, which addresses the results page:
+  `https://tineye.com/search/<hash>?sort=score&order=desc`.
+* **Bing** - no reachable upload endpoint: `POST …/images/search?iss=sbiupload` with
+  `imageBin` answers `200` with "Error loading source image. This image cannot be saved."
+  even with cookies minted from the Bing home page, so Bing searches a hosted URL
+  (`…&iss=sbi&q=imgurl:…`).
 
 ## Yandex and the hosted-URL fallback
 
@@ -55,45 +58,27 @@ answer:
   every engine that only accepts a URL (`?rpt=imageview&url=…`,
   `lens.google.com/uploadbyurl?url=…`, `?iss=sbi&q=imgurl:…`, `tineye.com/search?url=…`).
 
-If the Yandex upload fails, the JPEG goes to Litterbox (1 hour expiry) with one retry.
-The permanent Catbox fallback is gone: a screenshot that leaves the device should expire.
+If the Yandex upload fails, the JPEG goes to uguu.se as a short-lived fallback. Litterbox
+(which this app used before) now answers `500` and is no longer called, and the permanent
+Catbox fallback is gone for good: a screenshot that leaves the device should expire.
 
 ## Encoding
 
-One encode per selection, shared by every transport:
+One encode per selection, shared by every engine:
 
 * longest side 1280 px (`ImageUtils.resizeBitmap`), JPEG quality 88;
 * Base64 with `NO_WRAP` for the direct pages;
-* a bounded per-selection URL cache (8 entries, keyed by size + allocation + generation
-  id) so switching tabs never re-uploads.
-
-## When a direct upload silently fails
-
-Some engines do not answer with an error when they refuse an upload - Bing, in
-particular, renders its full results shell with no search behind it in some regions or
-account states (the HTML contains the scripts and strings that mention insights tokens,
-but no media payload).
-
-Each direct-upload tab therefore probes itself in `onPageFinished`:
-
-* `isUploadedResultPage(engine, url)` checks that the redirect target is a results page
-  (Lens' `vsrid`, Bing's `ccid`/`insightsToken`/`mediaurl`, TinEye's `/search/<hash>`),
-  which also catches Google's bot check at `/sorry/index`;
-* `hasUploadedResults(engine, bodyText)` looks for engine-specific *data* markers in the
-  rendered page; for Bing that is the `"murl":"` media payload.
-
-When either check fails, the tab is demoted (once) to a hosted-URL search: the JPEG is
-uploaded to Yandex's CDN or Litterbox, and the same WebView is reloaded with
-`?iss=sbi&q=imgurl:…` / `tineye.com/search?url=…` / `lens.google.com/uploadbyurl?url=…`.
-The user sees a normal results page instead of an empty one.
+* a bounded per-selection cache of prepared results (8 entries, keyed by engine + size +
+  allocation + generation id) so switching tabs never re-uploads.
 
 ## Failure handling
 
-* An engine whose upload cannot be prepared simply has no tab; the others still work.
+* An engine whose upload fails simply has no tab; the others still work.
 * If nothing at all can be prepared, the app falls back to Google Lens via the system
   share sheet with a saved file, and says so in a toast.
 * Timeouts are 20 s per request, and cancellations propagate as
   `CancellationException` so a new selection aborts the previous upload.
+* Long press on a result link offers "Copy link" / "Open in browser".
 
 ## Logging
 

@@ -64,10 +64,9 @@ search and downloading on-device language models.
 - Added on-device language identification and screen translation using ML Kit
   models downloaded by Android when needed.
 - Region selection now keeps Share, Save, text Copy, and image-search actions.
-- Google, Bing, and TinEye now receive the picture directly: the engine's own tab posts
-  the JPEG to its own upload endpoint, so the screenshot never passes through a
-  third-party file host. Yandex is uploaded server-side and its resulting image URL is
-  reused as a fallback for the other engines. Details in
+- Image search uploads from the app and opens the engine's real results page: Google Lens
+  and TinEye take the picture directly (no third-party host), Yandex returns its own hosted
+  copy, and Bing searches that hosted URL. Details in
   [`docs/image_search.md`](docs/image_search.md).
 
 ### Camera photo search
@@ -104,6 +103,9 @@ search and downloading on-device language models.
 - Added smart chip display preferences: choose which detected kinds (links, email
   addresses, phone numbers, UPI ids, QR codes and barcodes) get a tappable chip, set the
   chip size, and choose whether a chip tap vibrates.
+- One settings screen now covers everything (search method, chips, engine order, overlay
+  hot zones, browser behaviour, OCR packs); the results browser keeps close/menu always
+  visible and offers copy/open on a long-pressed link.
 - Removed the permanent Catbox image host; uploads are temporary or go straight to the
   search engine.
 

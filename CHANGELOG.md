@@ -7,6 +7,30 @@ All notable changes to this fork, newest first. The fork starts from
 Changes made in Art-ovv's fork before that point are documented in the README section
 "Changes since upstream v0.5" and are not repeated here.
 
+## Unreleased
+
+### Fixed
+
+- **Black screen on the first image search.** The direct upload ran inside the results
+  WebView and could not submit a multipart form from a generated page, so the tab sat on
+  the local page. Every engine is now uploaded to from the app and the tab loads the real
+  results URL (Google Lens `vsrid`, TinEye `query_hash`, Yandex `cbir_id`, Bing via a
+  hosted URL). See `docs/image_search.md`.
+- Litterbox, the image-host fallback, now answers `500`; uguu.se replaces it.
+- The results header (close and dots) is always visible and tappable, including while the
+  results sheet is expanded or half expanded.
+
+### Changed
+
+- Settings has a single entry point: the launcher gear opens the full settings screen
+  (search method, smart chips, engine order, overlay hot zones, browser behaviour, OCR
+  language packs). The browser's dots menu no longer carries a Settings item, and engine
+  order changes apply to an overlay that is already running.
+
+### Added
+
+- Long press on a link in the results browser offers "Copy link" and "Open in browser".
+
 ## v1.2.1 - 2026-11-27
 
 `versionCode` 10, `versionName` 1.2.1. Supersedes v1.2.0, whose APKs were built before the
