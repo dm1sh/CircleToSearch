@@ -24,14 +24,14 @@ plugins {
 }
 
 android {
-    namespace = "com.akslabs.circletosearch"
+    namespace = "com.dm1sh.CircleToSearch"
     compileSdk {
         version = release(36)
     }
 
 
     defaultConfig {
-        applicationId = "com.akslabs.circletosearch"
+        applicationId = "com.dm1sh.CircleToSearch"
         minSdk = 29
         targetSdk = 36
         versionCode = 8
