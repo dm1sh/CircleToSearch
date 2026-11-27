@@ -15,7 +15,7 @@
 
 ```sh
 ./gradlew connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.dm1sh.CircleToSearch.ocr.OcrCorpusInstrumentedTest
+  -Pandroid.testInstrumentationRunnerArguments.class=dm1sh.CircleToSearch.ocr.OcrCorpusInstrumentedTest
 ```
 
 Команда устанавливает и запускает тесты: использовать только при явно

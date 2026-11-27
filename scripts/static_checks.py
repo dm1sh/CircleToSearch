@@ -22,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD_PACKAGE = "com.akslabs.circletosearch"
+EXPECTED_APP_ID = "dm1sh.CircleToSearch"
 
 problems: list[str] = []
 
@@ -102,13 +103,18 @@ def check_source_layout() -> None:
                 continue
             expected_dir = Path(*m.group(1).split("."))
             actual_dir = path.parent.relative_to(base)
-            # Some files intentionally declare a library package (e.g. to extend
-            # androidx.compose icon sets); the compiler does not care, so skip them.
-            if actual_dir != expected_dir and not str(actual_dir).startswith("com/dm1sh"):
-                fail(
-                    f"{path.relative_to(ROOT)}: declared package {m.group(1)} does not match "
-                    f"directory app/src/*/java/{expected_dir}"
-                )
+            if actual_dir == expected_dir:
+                continue
+            # Files that deliberately declare a library package (e.g. to extend the
+            # androidx.compose icon sets) legitimately live in our tree; anything
+            # claiming our own package must match its directory.
+            declared = m.group(1)
+            if declared.startswith(("androidx.", "com.google.", "kotlin.")):
+                continue
+            fail(
+                f"{path.relative_to(ROOT)}: declared package {declared} does not match "
+                f"directory app/src/*/java/{expected_dir}"
+            )
 
 
 def check_balance() -> None:
@@ -142,6 +148,16 @@ def check_old_package() -> None:
             continue
         if OLD_PACKAGE in text:
             fail(f"{path.relative_to(ROOT)}: still references {OLD_PACKAGE}")
+
+
+def check_application_id() -> None:
+    build = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+    for key in ("applicationId", "namespace"):
+        m = re.search(rf'{key}\s*=\s*"([^"]+)"', build)
+        if not m:
+            fail(f"app/build.gradle.kts: {key} not found")
+        elif m.group(1) != EXPECTED_APP_ID:
+            fail(f"app/build.gradle.kts: {key} is {m.group(1)!r}, expected {EXPECTED_APP_ID!r}")
 
 
 def check_resources() -> None:
@@ -197,6 +213,7 @@ def main() -> int:
     check_source_layout()
     check_balance()
     check_old_package()
+    check_application_id()
     check_resources()
     check_conflict_markers()
 

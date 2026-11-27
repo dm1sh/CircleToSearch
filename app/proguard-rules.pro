@@ -13,12 +13,12 @@
 
 # Keep the data classes for GSON but allow obfuscation of names
 # Since we added @SerializedName, we don't need to keep the field names.
--keepclassmembers class com.dm1sh.CircleToSearch.data.** {
+-keepclassmembers class dm1sh.CircleToSearch.data.** {
     <fields>;
 }
 
 # Keep Enums for GSON serialization
--keepclassmembers enum com.dm1sh.CircleToSearch.data.** {
+-keepclassmembers enum dm1sh.CircleToSearch.data.** {
     <fields>;
     public static **[] values();
     public static ** valueOf(java.lang.String);

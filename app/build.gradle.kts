@@ -24,14 +24,14 @@ plugins {
 }
 
 android {
-    namespace = "com.dm1sh.CircleToSearch"
+    namespace = "dm1sh.CircleToSearch"
     compileSdk {
         version = release(36)
     }
 
 
     defaultConfig {
-        applicationId = "com.dm1sh.CircleToSearch"
+        applicationId = "dm1sh.CircleToSearch"
         minSdk = 29
         targetSdk = 36
         // Overridable from CI so a tag push produces an APK whose version matches the
