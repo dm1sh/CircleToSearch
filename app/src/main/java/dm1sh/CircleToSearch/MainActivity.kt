@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
                     var currentScreen by remember { mutableStateOf("home") }
                     androidx.compose.animation.Crossfade(targetState = currentScreen) { screen ->
                         when (screen) {
-                            "settings" -> dm1sh.CircleToSearch.ui.OverlaySettingsScreen(onBack = { currentScreen = "home" })
+                            "settings" -> dm1sh.CircleToSearch.ui.FullSettingsScreen(onBack = { currentScreen = "home" })
                             "ocr_settings" -> dm1sh.CircleToSearch.ui.OcrSettingsScreen(onBack = { currentScreen = "home" })
                             else -> SetupScreen(
                                 onSettingsClick = { currentScreen = "settings" },
@@ -175,7 +175,7 @@ fun SetupScreen(onSettingsClick: () -> Unit, onOcrSettingsClick: () -> Unit) {
                     onClick = onSettingsClick,
                     modifier = Modifier.align(Alignment.CenterEnd)
                 ) {
-                    Icon(Icons.Default.Settings, contentDescription = "Overlay Settings", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.primary)
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))

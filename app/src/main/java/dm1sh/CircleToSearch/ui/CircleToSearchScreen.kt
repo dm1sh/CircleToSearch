@@ -180,10 +180,10 @@ import dm1sh.CircleToSearch.data.SearchEngine
 import dm1sh.CircleToSearch.data.SmartChipPreferences
 import dm1sh.CircleToSearch.ui.components.chipKind
 import dm1sh.CircleToSearch.ui.components.searchWithGoogleLens
+import dm1sh.CircleToSearch.ui.components.enableLinkLongPress
 import dm1sh.CircleToSearch.ui.components.mergeTextNodes
 import dm1sh.CircleToSearch.ui.components.mergeRegionTextNodes
 import dm1sh.CircleToSearch.ui.theme.OverlayGradientColors
-import dm1sh.CircleToSearch.utils.ImageSearchTarget
 import dm1sh.CircleToSearch.utils.ImageSearchUploader
 import dm1sh.CircleToSearch.utils.ImageUtils
 import dm1sh.CircleToSearch.utils.QrResult
@@ -392,7 +392,18 @@ fun CircleToSearchScreen(
     }
 
     // Search Engines Order Logic
-    val preferredOrder = remember(uiPreferences.getSearchEngineOrder()) {
+    // Re-read whenever the overlay resumes: settings can change in the main app while the
+    // overlay stays alive behind it.
+    var orderRevision by remember { mutableStateOf(0) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) orderRevision++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val preferredOrder = remember(uiPreferences.getSearchEngineOrder(), orderRevision) {
         val allEngines = SearchEngine.values()
         val orderString = uiPreferences.getSearchEngineOrder()
         if (orderString == null) allEngines
@@ -408,9 +419,6 @@ fun CircleToSearchScreen(
     }
     val searchEngines = preferredOrder
     
-    // Support Settings Sheet
-    var showSettingsScreen by remember { mutableStateOf(false) }
-
 
     
     // High-frequency gesture/job bookkeeping is deliberately not Compose state.
@@ -418,6 +426,8 @@ fun CircleToSearchScreen(
     
     // QR Scanner state
     var showQrSheet by remember(screenshot) { mutableStateOf(false) }
+    // Link captured by a long press inside a results WebView.
+    var linkMenuTarget by remember { mutableStateOf<dm1sh.CircleToSearch.ui.components.WebViewLinkTarget?>(null) }
     var qrScanBitmap by remember(screenshot) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var detectedQrCodes by remember(screenshot) { mutableStateOf<List<QrResultWithBounds>>(emptyList()) }
     var selectedQrResult by remember(screenshot) { mutableStateOf<QrResultWithBounds?>(null) }
@@ -499,10 +509,7 @@ fun CircleToSearchScreen(
     var selectedEngine by remember(searchEngines) { mutableStateOf<SearchEngine>(searchEngines.first()) }
     var searchUrl by remember { mutableStateOf<String?>(null) }
     var hostedImageUrl by remember { mutableStateOf<String?>(null) }
-    // Engines searched by posting the picture straight to their own upload form.
-    val directUploadPages = remember { mutableStateMapOf<SearchEngine, ImageSearchTarget.DirectUpload>() }
-    // Engines whose in-WebView upload produced no results; they are retried by hosted URL.
-    val directUploadFailures = remember { mutableStateMapOf<SearchEngine, Boolean>() }
+
     var isLoading by remember { mutableStateOf(false) }
     
     // Desktop Mode - Per Tab
@@ -1321,38 +1328,6 @@ fun CircleToSearchScreen(
         }
     }
 
-    /**
-     * Demotes [engine] from a direct in-WebView upload to a hosted URL search.
-     *
-     * Some engines (Bing in particular) render their results shell without any actual
-     * match when the upload is rejected because of region or cookie state. Rather than
-     * showing an empty page, upload once to a temporary host and reload the tab.
-     */
-    fun fallBackToHostedSearch(engine: SearchEngine) {
-        if (engine !in directUploadPages || directUploadFailures.containsKey(engine)) return
-        directUploadFailures[engine] = true
-        android.util.Log.w("CircleToSearch", "Direct upload to ${engine.displayName} produced no results; retrying via hosted URL")
-        val bytes = directUploadPages[engine]?.imageBytes
-        directUploadPages.remove(engine)
-        scope.launch {
-            val hosted = withContext(Dispatchers.IO) {
-                bytes?.let { image -> ImageSearchUploader.uploadBytes(image) }
-            }
-            if (hosted != null) {
-                preloadedUrls[engine] = ImageSearchUploader.urlSearchUrl(engine, hosted)
-                webViews[engine]?.let { webView ->
-                    webView.loadUrl(preloadedUrls.getValue(engine))
-                }
-            } else {
-                android.widget.Toast.makeText(
-                    context,
-                    "${engine.displayName} could not search this image",
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
-
     // Helper to create and configure WebView
     fun createWebView(ctx: android.content.Context, engine: SearchEngine): WebView {
         return WebView(ctx).apply {
@@ -1409,19 +1384,6 @@ fun CircleToSearchScreen(
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    // Health probe for direct uploads: if the engine landed somewhere that is
-                    // not its results page, the picture never made it. Check the page text too,
-                    // because some engines render an empty results shell in restricted regions.
-                    if (!directUploadFailures.containsKey(engine) && view != null && url != null) {
-                        val landedWrong = !ImageSearchUploader.isUploadedResultPage(engine, url)
-                        view.evaluateJavascript(
-                            "(function(){return document.body ? document.body.innerText.slice(0, 20000) : '';})()",
-                        ) { text ->
-                            val readable = text.orEmpty()
-                            val empty = !ImageSearchUploader.hasUploadedResults(engine, readable)
-                            if (landedWrong || empty) fallBackToHostedSearch(engine)
-                        }
-                    }
                     // Inject dark mode CSS if enabled
                     if (isDarkMode) {
                         val darkModeCSS = """
@@ -1439,6 +1401,9 @@ fun CircleToSearchScreen(
                 }
             }
             isNestedScrollingEnabled = true
+
+            // Long press on a result link offers copy / open in browser.
+            enableLinkLongPress { target -> linkMenuTarget = target }
             setOnTouchListener { v, event ->
                 when (event.action) {
                     android.view.MotionEvent.ACTION_DOWN -> {
@@ -1555,8 +1520,7 @@ fun CircleToSearchScreen(
                 LaunchedEffect(selectedBitmap, activeFullScreenSearchId) {
                     if (activeFullScreenSearchId == null) isSearching = false
                     hostedImageUrl = null
-                    directUploadPages.clear()
-                    directUploadFailures.clear()
+                    ImageSearchUploader.clearCache()
                     searchUrl = null
                     preloadedUrls.clear()
                     initializedEngines.clear() // Reset smart loading
@@ -1630,37 +1594,25 @@ fun CircleToSearchScreen(
                         // 2. Multi-Search Mode (Expanded UI)
                         launch { scaffoldState.bottomSheetState.expand() }
 
-                        // 3. Prepare per-engine targets (Multi-Search Mode).
-                        // Google/Bing/TinEye get the picture posted straight to the engine's own
-                        // upload form from inside its WebView, so the screenshot is never handed
-                        // to a third-party host. Yandex uploads server-side and yields a
-                        // Yandex-hosted URL that doubles as a fallback for the others.
-                        val targets = searchEngines.associateWith { engine ->
-                            if (directUploadPages.containsKey(engine)) return@associateWith null
-                            ImageSearchUploader.resolveTarget(engine, searchBitmap)
-                        }.filterValues { it != null }
-                        targets.forEach { (engine, target) ->
-                            when (target) {
-                                is ImageSearchTarget.DirectUpload -> directUploadPages[engine] = target
-                                is ImageSearchTarget.HostedUrl -> {
-                                    preloadedUrls[engine] = target.searchUrl
-                                    if (hostedImageUrl == null) hostedImageUrl = target.searchUrl
-                                }
-                                null -> Unit
+                        // 3. Upload from the app, one engine at a time.
+                        // Every engine answers with a plain results URL, so each tab just loads
+                        // it. (Uploading from inside the WebView cannot work: a generated page
+                        // cannot submit a multipart form, which is what caused the black screen.)
+                        searchEngines.forEach { engine ->
+                            val target = ImageSearchUploader.prepareSearch(
+                                engine = engine,
+                                bitmap = searchBitmap,
+                                onHostedImage = { hostedImageUrl = it },
+                            )
+                            if (target != null) {
+                                preloadedUrls[engine] = target.url
+                                if (hostedImageUrl == null) hostedImageUrl = target.hostedImageUrl
                             }
                         }
-                        // A hosted copy is only needed for engines that cannot take the picture
-                        // directly (Yandex fails its upload) - avoid paying for it twice.
-                        val imageUrl = hostedImageUrl
-                            ?: run {
-                                val needsHost = searchEngines.any {
-                                    !directUploadPages.containsKey(it) &&
-                                        !preloadedUrls.containsKey(it) &&
-                                        ImageSearchUploader.requiresHostedImage(it)
-                                }
-                                if (!needsHost) null else ImageSearchUploader.uploadToImageHost(searchBitmap)
-                            }?.also { hostedImageUrl = it }
-                        if (imageUrl == null && directUploadPages.isEmpty()) {
+
+                        if (preloadedUrls.isEmpty()) {
+                            // Nothing could be uploaded: hand the picture to Google Lens through
+                            // the system share sheet so the user still gets a search.
                             val fallbackPath = try {
                                 withContext(Dispatchers.IO) {
                                     ImageUtils.saveShareBitmap(context, searchBitmap, prefix = "lens")
@@ -1686,16 +1638,7 @@ fun CircleToSearchScreen(
                             return@LaunchedEffect
                         }
 
-                        // 2. Anything not covered by a direct upload uses the hosted URL.
-                        if (imageUrl != null) {
-                            searchEngines.forEach { engine ->
-                                if (!preloadedUrls.containsKey(engine) && !directUploadPages.containsKey(engine)) {
-                                    preloadedUrls[engine] = ImageSearchUploader.urlSearchUrl(engine, imageUrl)
-                                }
-                            }
-                        }
-
-                        // 3. Set initial URL (direct uploads are fed to the WebView instead)
+                        // 4. Set the initial URL
                         if (preloadedUrls.containsKey(selectedEngine)) {
                              searchUrl = preloadedUrls[selectedEngine]
                         }
@@ -1715,10 +1658,12 @@ fun CircleToSearchScreen(
                     }
                 }
 
-                LaunchedEffect(selectedEngine, isSearching, hostedImageUrl, directUploadPages.size) {
-                    val ready = preloadedUrls.containsKey(selectedEngine) ||
-                        directUploadPages.containsKey(selectedEngine)
-                    if (isSearching && ready && !initializedEngines.contains(selectedEngine)) {
+                LaunchedEffect(selectedEngine, isSearching, hostedImageUrl) {
+                    if (
+                        isSearching &&
+                        preloadedUrls.containsKey(selectedEngine) &&
+                        !initializedEngines.contains(selectedEngine)
+                    ) {
                         initializedEngines.add(selectedEngine)
                     }
                 }
@@ -1751,10 +1696,9 @@ fun CircleToSearchScreen(
                     val engine = selectedEngine
                     if (
                         initializedEngines.contains(engine) &&
-                        (preloadedUrls.containsKey(engine) || directUploadPages.containsKey(engine))
+                        preloadedUrls.containsKey(engine)
                     ) {
-                        // Direct-upload engines have no URL: their content is the generated page.
-                        val url = preloadedUrls[engine].orEmpty()
+                        val url = preloadedUrls.getValue(engine)
 
                         DisposableEffect(engine, browserGeneration) {
                             val ownedWebView = webViews[engine]
@@ -1778,23 +1722,7 @@ fun CircleToSearchScreen(
                                     val webView = webViews.acquire(engine) { saved ->
                                         createWebView(ctx, engine).apply {
                                             val restored = saved?.history?.let { restoreState(it) } != null
-                                            val uploadPage = directUploadPages[engine]
-                                            if (!restored) {
-                                                if (uploadPage != null) {
-                                                    // Same-origin base URL keeps the generated page
-                                                    // same-site with the engine's cookies; the page
-                                                    // then posts the image to the engine itself.
-                                                    loadDataWithBaseURL(
-                                                        uploadPage.baseUrl,
-                                                        uploadPage.pageHtml,
-                                                        "text/html",
-                                                        "UTF-8",
-                                                        null,
-                                                    )
-                                                } else {
-                                                    loadUrl(saved?.url ?: url)
-                                                }
-                                            }
+                                            if (!restored) loadUrl(saved?.url ?: url)
                                         }
                                     }
                                     if (!browserForeground) webViews.keepOnly(engine)
@@ -1957,8 +1885,12 @@ fun CircleToSearchScreen(
                 }
 
             // 4. Header (Top)
+            // Once a search is running the header stays on screen: close and menu must always
+            // be reachable, including while the results sheet is expanded or half expanded.
+            // (A local, not a state write: this runs during composition.)
+            val headerVisible = isUIVisible || onOpenCamera == null
             androidx.compose.animation.AnimatedVisibility(
-                visible = isUIVisible && (onOpenCamera == null || isSearching),
+                visible = headerVisible,
                 enter = androidx.compose.animation.slideInVertically(
                     initialOffsetY = { -it }, // Commence au-dessus de l'écran (-100%)
                     animationSpec = tween(500, easing = androidx.compose.animation.core.FastOutSlowInEasing)
@@ -1967,7 +1899,7 @@ fun CircleToSearchScreen(
                     targetOffsetY = { -it },
                     animationSpec = tween(300)
                 ),
-                modifier = Modifier.align(Alignment.TopCenter).zIndex(2000f)
+                modifier = Modifier.align(Alignment.TopCenter).zIndex(2600f)
             ) {
                 Row(
                     modifier = Modifier
@@ -1975,6 +1907,8 @@ fun CircleToSearchScreen(
                         .statusBarsPadding()
                         .padding(top = 16.dp, start = 16.dp, end = 16.dp)
                         .align(Alignment.TopCenter),
+                    // Buttons are drawn over the WebView content, and the row must never be
+                    // intercepted by anything underneath it.
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -2150,16 +2084,6 @@ fun CircleToSearchScreen(
                                         showMenu = false
                                     }
                                 )
-                                androidx.compose.material3.DropdownMenuItem(
-                                text = { Text("Settings") },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Settings, contentDescription = null)
-                                },
-                                onClick = {
-                                    showSettingsScreen = true
-                                    showMenu = false
-                                }
-                            )
                         }
                     }
                 }
@@ -3085,11 +3009,11 @@ fun CircleToSearchScreen(
             }
         }
 
-        if (showSettingsScreen) {
-            SettingsScreen(
-                uiPreferences = uiPreferences,
-                chipPreferences = chipPreferences,
-                onDismissRequest = { showSettingsScreen = false }
+        // Link long-pressed inside a results tab.
+        linkMenuTarget?.let { target ->
+            dm1sh.CircleToSearch.ui.components.WebViewLinkSheet(
+                target = target,
+                onDismiss = { linkMenuTarget = null },
             )
         }
 

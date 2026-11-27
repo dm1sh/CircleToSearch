@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -84,15 +85,39 @@ fun SettingsScreen(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
-        Column(
+        SettingsContent(
+        uiPreferences = uiPreferences,
+        chipPreferences = chipPreferences,
+        engineOrder = engineOrder,
+        onOpenOverlay = null,
+        onOpenBrowser = null,
+        onOpenOcr = null,
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp)
-        ) {
+                .padding(bottom = 32.dp),
+        )
+    }
+}
+
+/**
+ * Everything that belongs to a "Settings" entry: search method, smart chips, engine order,
+ * and - on the standalone screen - links to the overlay, browser and OCR settings.
+ */
+@Composable
+fun SettingsContent(
+    uiPreferences: UIPreferences,
+    chipPreferences: SmartChipPreferences,
+    engineOrder: androidx.compose.runtime.snapshots.SnapshotStateList<SearchEngine>,
+    onOpenOverlay: (() -> Unit)?,
+    onOpenBrowser: (() -> Unit)?,
+    onOpenOcr: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
             Text(
                 text = "Settings",
                 style = MaterialTheme.typography.headlineMedium.copy(
@@ -194,8 +219,52 @@ fun SettingsScreen(
                     }
                 }
             }
-        }
+
+            if (onOpenOverlay != null || onOpenBrowser != null || onOpenOcr != null) {
+                Spacer(modifier = Modifier.height(24.dp))
+                SettingsSectionHeader(title = "More")
+                onOpenOverlay?.let {
+                    SettingsLinkRow(
+                        title = "Hot zones & gestures",
+                        subtitle = "Edge segments and their actions",
+                        onClick = it,
+                    )
+                }
+                onOpenBrowser?.let {
+                    SettingsLinkRow(
+                        title = "Results browser",
+                        subtitle = "Desktop mode, dark mode, gesture border",
+                        onClick = it,
+                    )
+                }
+                onOpenOcr?.let {
+                    SettingsLinkRow(
+                        title = "Download languages",
+                        subtitle = "Add or remove languages for text recognition",
+                        onClick = it,
+                    )
+                }
+            }
     }
+}
+
+/** A tappable settings row that opens a sub-screen. */
+@Composable
+fun SettingsLinkRow(title: String, subtitle: String, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = {
+            Text(subtitle, style = MaterialTheme.typography.bodySmall)
+        },
+        trailingContent = {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
 }
 
 @Composable

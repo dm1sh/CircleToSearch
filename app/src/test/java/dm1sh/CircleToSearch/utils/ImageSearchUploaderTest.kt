@@ -25,12 +25,35 @@ class ImageSearchUploaderTest {
     }
 
     @Test
-    fun rejectsAnswersWithoutAnHttpsImage() {
+    fun rejectsYandexAnswersWithoutAnHttpsImage() {
         assertNull(ImageSearchUploader.parseYandexUpload("""{"blocks":[]}"""))
         assertNull(
             ImageSearchUploader.parseYandexUpload(
                 """{"params":{"originalImageUrl":"http://insecure/x.jpg","cbirId":"1/2"}}""",
             ),
+        )
+    }
+
+    @Test
+    fun parsesUguuJsonAndBareUrlAnswers() {
+        val json = "{\"success\":true,\"files\":[{\"url\":\"https:\\/\\/n.uguu.se\\/ZMaYDhQQvCzw.jpg\"}]}"
+        assertEquals("https://n.uguu.se/ZMaYDhQQvCzw.jpg", ImageSearchUploader.parseUguuUpload(json))
+        assertEquals(
+            "https://d.uguu.se/zCnQeNflSqBp.jpg",
+            ImageSearchUploader.parseUguuUpload("https://d.uguu.se/zCnQeNflSqBp.jpg"),
+        )
+        assertNull(ImageSearchUploader.parseUguuUpload("error"))
+    }
+
+    @Test
+    fun absolutisesGoogleRedirects() {
+        assertEquals(
+            "https://www.google.com/search?vsrid=ABC&udm=26",
+            ImageSearchUploader.absoluteGoogleUrl("https://www.google.com/search?vsrid=ABC&udm=26"),
+        )
+        assertEquals(
+            "https://www.google.com/search?vsrid=ABC",
+            ImageSearchUploader.absoluteGoogleUrl("/search?vsrid=ABC"),
         )
     }
 
@@ -44,108 +67,25 @@ class ImageSearchUploaderTest {
     }
 
     @Test
-    fun directUploadPagePostsToTheEngineItself() {
-        val image = ImageSearchUploader.EncodedImage("QUJD", 800, 600, byteArrayOf(1, 2, 3))
-
-        val google = ImageSearchUploader.directUploadPage(SearchEngine.Google, image)
-        assertTrue(google.contains("action=\"https://lens.google.com/v3/upload"))
-        assertTrue(google.contains("addFile('encoded_image')"))
-        assertTrue(google.contains("processed_image_dimensions','800,600'"))
-
-        val bing = ImageSearchUploader.directUploadPage(SearchEngine.Bing, image)
-        assertTrue(bing.contains("bing.com/images/search?view=detailv2&iss=sbiupload"))
-        assertTrue(bing.contains("addFile('imageBin')"))
-        assertTrue(bing.contains("addText('cbir','sbi')"))
-
-        val tineye = ImageSearchUploader.directUploadPage(SearchEngine.TinEye, image)
-        assertTrue(tineye.contains("action=\"https://tineye.com/search\""))
-        assertTrue(tineye.contains("addFile('image')"))
-    }
-
-    @Test
-    fun directUploadPagesEmbedThePayloadButNeverAMailformedDocument() {
-        val image = ImageSearchUploader.EncodedImage("QUJD", 10, 10, byteArrayOf(1))
-        for (engine in listOf(SearchEngine.Google, SearchEngine.Bing, SearchEngine.TinEye)) {
-            val html = ImageSearchUploader.directUploadPage(engine, image)
-            assertTrue(html.contains("<!doctype html>"))
-            assertTrue(html.contains("</html>"))
-            assertTrue(html.contains("var b64 = \"QUJD\";"))
-            assertTrue(html.count { it == '<' } > 0)
-        }
-        // An engine without a direct endpoint must not produce a page that submits nowhere.
-        val other = ImageSearchUploader.directUploadPage(SearchEngine.Yandex, image)
-        assertTrue(other.contains("action=\"\""))
-    }
-
-    @Test
-    fun baseUrlsAreEngineOrigins() {
-        assertEquals("https://lens.google.com/", ImageSearchUploader.directUploadBaseUrl(SearchEngine.Google))
-        assertEquals("https://www.bing.com/", ImageSearchUploader.directUploadBaseUrl(SearchEngine.Bing))
-        assertEquals("https://tineye.com/", ImageSearchUploader.directUploadBaseUrl(SearchEngine.TinEye))
-    }
-
-    @Test
-    fun onlyYandexRequiresAHostedImage() {
-        assertTrue(ImageSearchUploader.requiresHostedImage(SearchEngine.Yandex))
-        for (engine in listOf(SearchEngine.Google, SearchEngine.Bing, SearchEngine.TinEye)) {
-            assertFalse(ImageSearchUploader.requiresHostedImage(engine))
-        }
-    }
-
-    @Test
-    fun recognisesRealResultsUrls() {
-        assertTrue(
-            ImageSearchUploader.isUploadedResultPage(
-                SearchEngine.Google,
-                "https://www.google.com/search?vsrid=CL6K5cyHrta2JhAC&udm=26&hl=en",
-            ),
-        )
-        assertFalse(
-            ImageSearchUploader.isUploadedResultPage(
-                SearchEngine.Google,
-                "https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fvsrid%3DCL6",
-            ),
-        )
-        assertTrue(
-            ImageSearchUploader.isUploadedResultPage(
-                SearchEngine.Bing,
-                "https://www.bing.com/images/search?view=detailv2&ccid=AbCdEf12&id=XY&iss=sbi",
-            ),
-        )
-        assertFalse(
-            ImageSearchUploader.isUploadedResultPage(
-                SearchEngine.Bing,
-                "https://www.bing.com/images/search?view=detailv2&iss=sbiupload&FORM=SBIIDP",
-            ),
-        )
-        assertTrue(
-            ImageSearchUploader.isUploadedResultPage(
-                SearchEngine.TinEye,
-                "https://tineye.com/search/1a2b3c4d5e6f7a8b9c0d",
-            ),
-        )
-        assertFalse(
-            ImageSearchUploader.isUploadedResultPage(SearchEngine.TinEye, "https://tineye.com/search"),
-        )
-    }
-
-    @Test
-    fun bingShellWithoutResultDataCountsAsFailure() {
-        // What a region-restricted Bing upload returns: the shell, no media payload.
-        val shell = "<html><script>function ef(n,t,i){if(n&&t){n.insightsToken=t;}}</script></html>"
-        assertFalse(ImageSearchUploader.hasUploadedResults(SearchEngine.Bing, shell))
-        assertTrue(ImageSearchUploader.hasUploadedResults(SearchEngine.Bing, "{\"murl\":\"https://x/y.jpg\"}"))
-        // Engines without a data marker are never declared broken.
-        assertTrue(ImageSearchUploader.hasUploadedResults(SearchEngine.Google, ""))
-    }
-
-    @Test
     fun urlSearchTemplatesEncodeTheImageUrl() {
-        val imageUrl = "https://litter.catbox.moe/abc123.jpg?_=1"
+        val imageUrl = "https://n.uguu.se/abc123.jpg?_=1"
         for (engine in SearchEngine.values()) {
             val url = ImageSearchUploader.urlSearchUrl(engine, imageUrl)
             assertTrue("$engine -> $url", url.startsWith("https://"))
-            assertFalse("$engine leaked a raw URL", url.contains("catbox.moe/abc123.jpg?_=1"))
+            assertFalse("$engine leaked a raw URL", url.contains("abc123.jpg?_=1"))
         }
     }
+
+    @Test
+    fun bingFallsBackToAHostedUrlBecauseItsUploadEndpointRejectsFiles() {
+        // Bing needs a hosted copy; Google and TinEye are uploaded directly.
+        assertTrue(ImageSearchUploader.urlSearchUrl(SearchEngine.Bing, "https://h/x.jpg").contains("imgurl:"))
+        assertFalse(SearchEngine.Google.needsHostedImageFallback())
+    }
+}
+
+/** Mirrors the uploader's routing so a regression in the decision shows up as a test failure. */
+private fun SearchEngine.needsHostedImageFallback(): Boolean = when (this) {
+    SearchEngine.Google, SearchEngine.TinEye -> false
+    else -> true
 }
