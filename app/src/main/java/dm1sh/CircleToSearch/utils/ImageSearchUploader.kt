@@ -279,10 +279,14 @@ object ImageSearchUploader {
     @VisibleForTesting
     internal fun isUploadedResultPage(engine: SearchEngine, url: String): Boolean {
         val lower = url.lowercase()
+        // Interstitials that are never a results page, whatever they embed in their params
+        // (Google's bot check carries the whole intended URL in ?continue=).
+        val interstitial = listOf("sorry/index", "consent.google", "accounts.google.com", "captcha")
+            .any { lower.contains(it) }
+        if (interstitial) return false
         return when (engine) {
-            // Lens redirects to google.com/search?vsrid=...; the bot check lands on /sorry/.
-            SearchEngine.Google -> lower.contains("vsrid") ||
-                (lower.contains("/search") && !lower.contains("sorry/index") && !lower.contains("consent"))
+            // Lens redirects to google.com/search?vsrid=...; a rejected upload stays on /v3/upload.
+            SearchEngine.Google -> lower.contains("vsrid=") || lower.contains("/search?")
             // A successful upload redirects to a detail view carrying ccid/insightsToken/mediaurl.
             SearchEngine.Bing -> lower.contains("ccid") ||
                 lower.contains("insightstoken") ||
