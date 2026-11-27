@@ -86,6 +86,7 @@ fun FullSettingsScreen(onBack: () -> Unit) {
                 onOpenOverlay = { screen = FullSettingsRoute.Overlay },
                 onOpenBrowser = { screen = FullSettingsRoute.Browser },
                 onOpenOcr = { screen = FullSettingsRoute.Ocr },
+                showHeading = false,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
@@ -169,6 +170,7 @@ fun BrowserSettingsScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BrowserToggleRow(
     title: String,

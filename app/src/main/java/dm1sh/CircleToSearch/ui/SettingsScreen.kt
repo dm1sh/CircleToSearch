@@ -116,8 +116,10 @@ fun SettingsContent(
     onOpenBrowser: (() -> Unit)?,
     onOpenOcr: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    showHeading: Boolean = true,
 ) {
     Column(modifier = modifier) {
+            if (showHeading) {
             Text(
                 text = "Settings",
                 style = MaterialTheme.typography.headlineMedium.copy(
@@ -126,8 +128,8 @@ fun SettingsContent(
                 ),
                 color = MaterialTheme.colorScheme.onSurface
             )
-            
             Spacer(modifier = Modifier.height(24.dp))
+            }
 
             // General Section
             SettingsSectionHeader(title = "General")
@@ -249,6 +251,7 @@ fun SettingsContent(
 }
 
 /** A tappable settings row that opens a sub-screen. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsLinkRow(title: String, subtitle: String, onClick: () -> Unit) {
     ListItem(
