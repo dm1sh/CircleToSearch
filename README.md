@@ -5,15 +5,19 @@
 
   [![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/10)
   [![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
-  [![Repository](https://img.shields.io/badge/GitHub-Art--ovv%2FCircleToSearch-181717?logo=github)](https://github.com/Art-ovv/CircleToSearch)
+  [![Repository](https://img.shields.io/badge/GitHub-dm1sh%2FCircleToSearch-181717?logo=github)](https://github.com/dm1sh/CircleToSearch)
 </div>
 
 ## About this fork
 
 This repository is an independently maintained fork of
-[AKS-Labs/CircleToSearch](https://github.com/AKS-Labs/CircleToSearch). The
-comparison baseline for the changes below is the upstream
+[AKS-Labs/CircleToSearch](https://github.com/AKS-Labs/CircleToSearch), based on
+[Art-ovv/CircleToSearch](https://github.com/Art-ovv/CircleToSearch). The comparison
+baseline for the changes below is the upstream
 [v0.5 release](https://github.com/AKS-Labs/CircleToSearch/releases/tag/v0.5).
+
+The Android application ID is `dm1sh.CircleToSearch`, so it installs side by side with
+both upstream and the Art-ovv build and never shares their data or settings.
 
 CircleToSearch captures the current screen after an explicit user gesture and
 lets you select text or an image region. Recognition, barcode parsing, and
@@ -60,8 +64,11 @@ search and downloading on-device language models.
 - Added on-device language identification and screen translation using ML Kit
   models downloaded by Android when needed.
 - Region selection now keeps Share, Save, text Copy, and image-search actions.
-- Hardened Google Lens and multi-engine image search fallbacks for Google,
-  Bing, Yandex, and TinEye.
+- Google, Bing, and TinEye now receive the picture directly: the engine's own tab posts
+  the JPEG to its own upload endpoint, so the screenshot never passes through a
+  third-party file host. Yandex is uploaded server-side and its resulting image URL is
+  reused as a fallback for the other engines. Details in
+  [`docs/image_search.md`](docs/image_search.md).
 
 ### Camera photo search
 
@@ -69,7 +76,8 @@ search and downloading on-device language models.
   permission is requested when needed.
 - Taking a photo starts a search of the whole image immediately, without a
   confirmation, selection, or separate web-search tap. The shutter explains
-  that this action sends the photo to Litterbox/Catbox or Google Lens.
+  that this action sends the photo to the selected search engine (or to a
+  temporary one-hour file host if that engine needs a URL).
 - After the search, the photo remains available in the local selection overlay
   for image-region actions, OCR text copying, translation, QR/barcode scanning,
   sharing, and saving.
@@ -93,6 +101,11 @@ search and downloading on-device language models.
 - Bounded transient image caches and added lifecycle cleanup without clearing
   user settings or downloaded OCR models.
 - Removed donation prompts and unrelated promotional UI from this fork.
+- Added smart chip display preferences: choose which detected kinds (links, email
+  addresses, phone numbers, UPI ids, QR codes and barcodes) get a tappable chip, set the
+  chip size, and choose whether a chip tap vibrates.
+- Removed the permanent Catbox image host; uploads are temporary or go straight to the
+  search engine.
 
 ## Build and install from source
 
@@ -103,10 +116,17 @@ Requirements:
 - Android platform tools (`adb`) for command-line installation
 
 ```bash
-git clone https://github.com/Art-ovv/CircleToSearch.git
+git clone https://github.com/dm1sh/CircleToSearch.git
 cd CircleToSearch
 ./gradlew assembleDebug
 ```
+
+Every push is built by GitHub Actions (`.github/workflows/ci.yml`): static checks,
+JVM unit tests, and two debug APKs uploaded as workflow artifacts. Tagging a commit
+(`git tag v1.2.0 && git push --tags`) builds and signs a release APK with the keystore
+stored in the repository's Actions secrets (`ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), so local
+keystore files are never needed and never committed.
 
 The build produces two APKs:
 
@@ -145,6 +165,12 @@ Useful local checks:
 > [!NOTE]
 > Camera photo search features are verified via automated unit tests; physical-device testing has not been performed in this environment.
 
+`scripts/static_checks.py` runs in seconds without Gradle and catches the mistakes that
+would otherwise cost a full CI cycle: AIDL files whose path does not match their package,
+Kotlin sources outside the package directory, unbalanced braces, leftover references to
+the pre-fork application id or a `com.`-prefixed one, a wrong
+`applicationId`, missing string or drawable resources, and merge-conflict markers.
+
 Connected instrumentation tests are intentionally separate because they
 install test packages on the selected device:
 
@@ -161,8 +187,15 @@ install test packages on the selected device:
   requests an external image-search action.
 - Whole-screen and camera-photo search send the corresponding image to the
   external search service when the user taps Search or the camera shutter.
+- For Google, Bing, and TinEye the image is posted straight to that engine; no
+  third-party file host is involved. Yandex sees the image as it performs the search,
+  and its copy on `avatars.mds.yandex.net` is reused for other engines only if their own
+  upload is unavailable. The last-resort Litterbox copy expires after one hour.
 
 ## Credits and license
+
+Android package: `dm1sh.CircleToSearch` (namespace and applicationId), version name
+`1.2.0`, version code `9`.
 
 The original application and its history belong to
 [AKS-Labs/CircleToSearch](https://github.com/AKS-Labs/CircleToSearch). This fork

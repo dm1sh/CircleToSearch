@@ -2,42 +2,80 @@
 
 ## Overview
 
-This app captures a screenshot, lets the user draw a region, crops the bitmap, and uploads it to multiple reverse image search providers. The results page is displayed inside a `WebView` with JavaScript and DOM storage enabled.
+A screenshot is captured, the user draws a region, and the cropped bitmap is sent to
+Google Lens, Bing Visual Search, Yandex Images, and TinEye. Results are rendered in
+per-engine `WebView` tabs. How the picture reaches each engine depends on what that
+engine accepts:
 
-## Flow
+| Engine  | Transport | Where the picture goes |
+| ------- | --------- | ---------------------- |
+| Google  | multipart `encoded_image` → `https://lens.google.com/v3/upload` | Google only |
+| Bing    | multipart `imageBin` + `cbir=sbi` → `https://www.bing.com/images/search?view=detailv2&iss=sbiupload` | Microsoft only |
+| TinEye  | multipart `image` → `https://tineye.com/search` | TinEye only |
+| Yandex  | multipart `upfile` → `https://yandex.com/images/search?rpt=imageview&format=json` | Yandex CDN |
 
-- Capture screenshot and display in `OverlayActivity`.
-- User draws a region; the stroke’s bounding box becomes the selection.
-- Crop the screenshot to the selection using `ImageUtils.cropBitmap`.
-- Upload the cropped bitmap via `ImageSearchUploader` to the chosen provider.
-- If the chosen provider fails, try other providers as fallback.
-- Load the returned results URL in `WebView`.
+Google, Bing, and TinEye are uploaded **from inside their own tab**, so the screenshot is
+never handed to a third-party file host. Yandex is uploaded from the app because its
+reverse-image endpoint answers with JSON (`cbirId`, plus an `originalImageUrl` on
+`avatars.mds.yandex.net`) instead of a redirect.
 
-## Engines
+## Direct upload from a WebView
 
-- Google Lens: `POST https://lens.google.com/upload` field `encoded_image`. Response may be HTML with JS challenge. Parser detects `location.replace` or noscript fallback link.
-- Bing Visual Search: `POST https://www.bing.com/images/visualsearch/upload` field `image`. Redirect URL found in `Location` header.
-- Yandex Images: `POST https://yandex.com/images-search` field `upfile`. Redirect URL found in `Location` header.
-- TinEye: `POST https://tineye.com/search` field `image`. Redirect via `Location` header.
+`ImageSearchUploader.directUploadPage()` builds a small self-submitting HTML page:
 
-## Error Handling
+1. the JPEG is Base64-encoded once and embedded as a string literal;
+2. the page decodes it into a `File` via `atob` + `DataTransfer`;
+3. the file is attached to a hidden `<input type=file>` in a multipart form;
+4. the form posts to the engine's upload endpoint.
 
-- Each uploader logs status codes and parsing paths.
-- On upload failure or missing redirect, fallback tries other engines automatically.
-- `WebView` is configured with `javaScriptEnabled` and `domStorageEnabled` to handle provider pages.
+The tab loads that page with
+`WebView.loadDataWithBaseURL(engineOrigin, html, "text/html", "UTF-8", null)`.
+The base URL is the engine's own origin (`https://lens.google.com/`,
+`https://www.bing.com/`, `https://tineye.com/`), which makes the injected page
+same-site with the engine's cookies and keeps the POST a first-party request. After the
+POST the WebView follows the engine's redirect to its normal results page, so history,
+back navigation, and pull-to-refresh keep working.
+
+WebView settings stay as before: JavaScript, DOM storage, no file/content access, no
+universal access from file URLs, and `MIXED_CONTENT_NEVER_ALLOW`. The generated page is
+loaded in memory, so no file permissions are involved.
+
+## Yandex and the hosted-URL fallback
+
+`ImageSearchUploader.yandexUpload()` POSTs the JPEG as `upfile` and parses the JSON
+answer:
+
+```json
+{"blocks":[{"params":{"cbirId":"859783/v0_…",
+ "originalImageUrl":"https://avatars.mds.yandex.net/get-images-cbir/…/orig"}}]}
+```
+
+* The search opens at `https://yandex.com/images/search?rpt=imageview&cbir_id=<id>`.
+* The `originalImageUrl` is a normal public image URL on Yandex's CDN, so it also serves
+  every engine that only accepts a URL (`?rpt=imageview&url=…`,
+  `lens.google.com/uploadbyurl?url=…`, `?iss=sbi&q=imgurl:…`, `tineye.com/search?url=…`).
+
+If the Yandex upload fails, the JPEG goes to Litterbox (1 hour expiry) with one retry.
+The permanent Catbox fallback is gone: a screenshot that leaves the device should expire.
+
+## Encoding
+
+One encode per selection, shared by every transport:
+
+* longest side 1280 px (`ImageUtils.resizeBitmap`), JPEG quality 88;
+* Base64 with `NO_WRAP` for the direct pages;
+* a bounded per-selection URL cache (8 entries, keyed by size + allocation + generation
+  id) so switching tabs never re-uploads.
+
+## Failure handling
+
+* An engine whose upload cannot be prepared simply has no tab; the others still work.
+* If nothing at all can be prepared, the app falls back to Google Lens via the system
+  share sheet with a saved file, and says so in a toast.
+* Timeouts are 20 s per request, and cancellations propagate as
+  `CancellationException` so a new selection aborts the previous upload.
 
 ## Logging
 
-- Cropping rect and cropped size logged.
-- Upload response codes, redirect parsing steps, and fallback decisions logged.
-
-## Performance
-
-- Images resized to max side 1024px before upload; JPEG quality 85.
-- Upload timeouts set to 15s.
-
-## Compatibility
-
-- UI and interactions preserved.
-- Engine list expanded with TinEye; existing selections continue to work.
-
+`adb logcat -s ImageSearchUploader` shows the Yandex parse result, Litterbox retries, and
+the HTTP status of every failed upload. Screenshot bytes are never logged.
