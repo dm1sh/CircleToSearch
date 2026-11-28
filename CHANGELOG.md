@@ -11,12 +11,14 @@ Changes made in Art-ovv's fork before that point are documented in the README se
 
 ### Fixed
 
+- **The results browser had a half-open state.** It now has two: closed or fully open, with
+  no swipe handling at all. System Back closes it in one press (after stepping back through
+  the page history), and the close button in the header still works.
 - **Search engine tabs were off-centre with wide gaps.** They used `ScrollableTabRow`, which
   gives every tab the same large minimum width and scrolls horizontally, so the pills sat
   right-shifted with dead space between them. The row is now a centred `Row` of pills sized
-  to their own labels, and the sheet's top area (including the tabs) is a drag area: pulling
-  it down returns the browser to its peek height, pulling it up expands it, while taps still
-  switch tabs and horizontal drags are unaffected.
+  to their own labels. One padding value is used for the chip inner padding, the gap between
+  chips and the row's top/bottom margin, so the row is symmetric.
 - **"Double tap status bar" toast on every launch.** The app is usually opened as the default
   assistant or through its icon, so the reminder was noise; it is gone.
 - **Accessibility prompt when the app is the default assistant.** As the assistant it already

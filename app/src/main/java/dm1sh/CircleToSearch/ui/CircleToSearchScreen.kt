@@ -169,9 +169,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.zIndex
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebSettingsCompat
@@ -325,6 +322,9 @@ private fun CompactScanAction(
         }
     }
 }
+
+/** Chip padding: also the gap between chips and the row's top/bottom margin. */
+private val TAB_PADDING = 8.dp
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -622,14 +622,12 @@ fun CircleToSearchScreen(
     val scaffoldState = androidx.compose.material3.rememberBottomSheetScaffoldState(
         bottomSheetState = androidx.compose.material3.rememberStandardBottomSheetState(
             initialValue = androidx.compose.material3.SheetValue.Hidden,
+            // Two states only: the browser is either closed or fully open. With a half-open
+            // state Back had to collapse the sheet first, so it needed two presses.
+            skipPartiallyExpanded = true,
             skipHiddenState = false
         )
     )
-
-    // Vertical movement accumulated while the tabs row is dragged, and the distance that
-    // counts as a deliberate drag rather than a wobbling finger.
-    var tabDragTotal by remember { mutableStateOf(0f) }
-    val tabDragThreshold = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
 
     // The results browser is open when its sheet is not hidden, or when a results URL is
     // already prepared and the sheet is on its way up. Tying the header to the sheet alone
@@ -1463,11 +1461,10 @@ fun CircleToSearchScreen(
         val currentWebView = webViews[selectedEngine]
         if (sheetValue != androidx.compose.material3.SheetValue.Hidden && currentWebView?.canGoBack() == true) {
             currentWebView.goBack()
-        } else if (sheetValue == androidx.compose.material3.SheetValue.Expanded) {
-             scope.launch { scaffoldState.bottomSheetState.partialExpand() }
-        } else if (sheetValue == androidx.compose.material3.SheetValue.PartiallyExpanded) {
-             isSearching = false
-             scope.launch { scaffoldState.bottomSheetState.hide() }
+        } else if (sheetValue != androidx.compose.material3.SheetValue.Hidden) {
+            // Straight to closed: no half-open step in between.
+            isSearching = false
+            scope.launch { scaffoldState.bottomSheetState.hide() }
         } else {
             onClose()
         }
@@ -1483,10 +1480,10 @@ fun CircleToSearchScreen(
             containerColor = Color.Transparent,
             sheetContainerColor = Color.Transparent,
             sheetContentColor = MaterialTheme.colorScheme.onSurface,
-            // No empty drag-handle strip: the tabs row drags the sheet, so the browser
-            // can be pulled all the way up without a blank band above its tabs.
+            // No drag handle and no swipe: the browser opens fully and closes with its
+            // close button or Back, so there is no half-open state to get stuck in.
             sheetDragHandle = null,
-            sheetSwipeEnabled = true,
+            sheetSwipeEnabled = false,
             sheetContent = {
                 // Bottom Sheet Content (Results)
                 Column(
@@ -1495,32 +1492,19 @@ fun CircleToSearchScreen(
                         .height(800.dp)
                         .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 ) {
-                Spacer(modifier = Modifier.height(16.dp))
-                
                 // Tabs: plain pills centred in the row, sized to their own label. A TabRow
                 // would force every tab to a minimum width and scroll horizontally on
                 // ordinary screens, which left the pills off-centre with wide gaps.
+                // One padding value does everything: the gap between two pills equals the
+                // space above and below them, so the row is symmetric.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                        // Vertical drags here move the sheet between its two positions;
-                        // taps and horizontal drags still belong to the pills.
-                        .draggable(
-                            orientation = Orientation.Vertical,
-                            state = rememberDraggableState { delta -> tabDragTotal += delta },
-                            onDragStarted = { tabDragTotal = 0f },
-                            onDragStopped = { velocity ->
-                                when {
-                                    velocity < -300f || tabDragTotal < -tabDragThreshold ->
-                                        scope.launch { scaffoldState.bottomSheetState.expand() }
-                                    velocity > 300f || tabDragTotal > tabDragThreshold ->
-                                        scope.launch { scaffoldState.bottomSheetState.partialExpand() }
-                                }
-                                tabDragTotal = 0f
-                            },
-                        ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        .padding(TAB_PADDING),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        TAB_PADDING,
+                        Alignment.CenterHorizontally,
+                    ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     searchEngines.forEach { engine ->
@@ -1552,7 +1536,7 @@ fun CircleToSearchScreen(
                                 )
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable { selectedEngine = engine }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = TAB_PADDING, vertical = TAB_PADDING),
                         )
                     }
                 }

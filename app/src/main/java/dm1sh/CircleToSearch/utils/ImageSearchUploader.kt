@@ -139,23 +139,29 @@ object ImageSearchUploader {
             // host: the picture is readable by the engine from the very first page load.
             SearchEngine.Google -> googleLensUpload(bytes, bitmap.width, bitmap.height, cookies)
             SearchEngine.TinEye -> tinEyeUpload(bytes)
-            SearchEngine.Yandex, SearchEngine.Bing -> {
+            // Yandex has a usable endpoint, so the bytes go to Yandex itself: the double
+            // upload (Yandex for the `cbir_id`, then a copy fetched back from Yandex's CDN)
+            // is gone with it.
+            SearchEngine.Yandex -> {
+                val uploaded = yandexUpload(bytes)
+                if (uploaded == null) {
+                    Log.e(TAG, "Yandex upload failed")
+                    null
+                } else {
+                    SearchTarget(SearchEngine.Yandex, yandexSearchUrl(uploaded.cbirId, uploaded.imageUrl))
+                }
+            }
+            // Bing rejects uploads ("Error loading source image") and can only search a URL.
+            // Its copy therefore comes from Yandex's CDN when this search already has one,
+            // otherwise from uguu.se - the only case in the app that uses a third party.
+            SearchEngine.Bing -> {
                 val hosted = hostedImageUrl(bytes)
                 if (hosted == null) {
-                    Log.e(TAG, "No image host available for ${engine.displayName}")
+                    Log.e(TAG, "No image host available for Bing")
                     null
                 } else {
                     onHostedImage(hosted)
-                    val yandexId = lastYandexCbirId
-                    SearchTarget(
-                        engine = engine,
-                        url = if (engine == SearchEngine.Yandex && yandexId != null) {
-                            yandexSearchUrl(yandexId, hosted)
-                        } else {
-                            urlSearchUrl(engine, hosted)
-                        },
-                        hostedImageUrl = hosted,
-                    )
+                    SearchTarget(SearchEngine.Bing, urlSearchUrl(SearchEngine.Bing, hosted), hosted)
                 }
             }
             else -> {
@@ -188,7 +194,6 @@ object ImageSearchUploader {
     fun clearCache() {
         targetCache.clear()
         hostedCache.clear()
-        lastYandexCbirId = null
     }
 
     /**
@@ -354,15 +359,11 @@ object ImageSearchUploader {
 
     private suspend fun uploadToHosts(imageBytes: ByteArray): String? {
         withContext(Dispatchers.IO) { yandexUpload(imageBytes) }?.let { yandex ->
-            lastYandexCbirId = yandex.cbirId.ifBlank { null }
             if (yandex.imageUrl.isNotBlank()) return yandex.imageUrl
         }
         currentCoroutineContext().ensureActive()
         return withContext(Dispatchers.IO) { uguuUpload(imageBytes) }
     }
-
-    @Volatile
-    private var lastYandexCbirId: String? = null
 
     /** Yandex reverse image endpoint: multipart `upfile`, JSON answer with `cbirId`. */
     internal fun yandexUpload(imageBytes: ByteArray): YandexUpload? {
