@@ -618,15 +618,22 @@ fun CircleToSearchScreen(
         }
     }
     
-    // Bottom Sheet State
-    val scaffoldState = androidx.compose.material3.rememberBottomSheetScaffoldState(
-        bottomSheetState = androidx.compose.material3.rememberStandardBottomSheetState(
-            initialValue = androidx.compose.material3.SheetValue.Hidden,
-            // Two states only: the browser is either closed or fully open. With a half-open
-            // state Back had to collapse the sheet first, so it needed two presses.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    // Bottom Sheet State. Built once so it can exist without the half-open state:
+    // `rememberStandardBottomSheetState` always includes PartiallyExpanded, so the two states
+    // the browser actually uses - closed and fully open - are declared here instead. No
+    // half-open state also means Back closes the browser in a single press.
+    val bottomSheetState = remember {
+        androidx.compose.material3.SheetState(
             skipPartiallyExpanded = true,
-            skipHiddenState = false
+            positionalThreshold = { distance -> distance * 0.5f },
+            velocityThreshold = { with(density) { 125.dp.toPx() } },
+            initialValue = androidx.compose.material3.SheetValue.Hidden,
         )
+    }
+    val scaffoldState = androidx.compose.material3.rememberBottomSheetScaffoldState(
+        bottomSheetState = bottomSheetState,
     )
 
     // The results browser is open when its sheet is not hidden, or when a results URL is
