@@ -76,12 +76,14 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          # The run number is monotonic across the whole repository, so every build installs
-          # over the previous one: a debug build over an older debug build, a build over an
-          # installed release, and a release over a build. A tag-derived code (1.2.2 -> 12)
-          # would be a downgrade against the run-number codes already published.
+          # Version code: the version base (1.2.2 -> 10202000) plus the CI run number, so
+          # every build installs over the previous one - a new debug build over an older one,
+          # and over an installed release of the same version - while the release of the next
+          # version still outranks them. Keep the base in step with app/build.gradle.kts.
+          code=$((10202000 + ${{ github.run_number }}))
+          echo "version code: $code (name 1.2.2)"
           ./gradlew --no-daemon \
-            -PversionCodeOverride="${{ github.run_number }}" \
+            -PversionCodeOverride="$code" \
             -PversionNameOverride="1.2.2" \
             assembleDebug
 
