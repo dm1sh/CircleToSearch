@@ -62,8 +62,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${KEYSTORE_BASE64:-}" ]; then
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; debug APKs will be signed with a throwaway key and cannot update each other."
-            exit 0
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not configured; debug APKs would be signed with a throwaway key and could not update each other."
+            exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
           test -s "$RUNNER_TEMP/debug.keystore"
@@ -104,8 +104,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -s "${RUNNER_TEMP}/debug.keystore" ]; then
-            echo "::warning::debug APKs are debug-signed (no keystore in secrets); they will not install over each other."
-            exit 0
+            echo "::error::no keystore was restored; refusing to publish debug-signed APKs"
+            exit 1
           fi
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           for apk in out/*.apk; do
