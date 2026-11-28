@@ -200,8 +200,9 @@ install test packages on the selected device:
 ## Credits and license
 
 Android package: `dm1sh.CircleToSearch` (namespace and applicationId), version name
-`1.2.2`, version code `12` (arm64-v8a) / `121` (armeabi-v7a) - the split APKs carry an ABI
-suffix so both can be installed over each other.
+`1.2.2`, version code `11` for a single-ABI local build - CI passes the workflow run number
+instead, and the split APKs carry an ABI suffix on top (`12` for arm64-v8a, `121` for
+armeabi-v7a), so both can be installed over each other.
 
 This application is a derivative of two GPL-3.0 projects and keeps their licensing
 terms intact:
