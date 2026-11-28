@@ -627,7 +627,8 @@ fun CircleToSearchScreen(
     val bottomSheetState = remember {
         androidx.compose.material3.SheetState(
             skipPartiallyExpanded = true,
-            positionalThreshold = { distance -> distance * 0.5f },
+            // Both thresholds are absolute distances in px, not a share of the distance.
+            positionalThreshold = { with(density) { 56.dp.toPx() } },
             velocityThreshold = { with(density) { 125.dp.toPx() } },
             initialValue = androidx.compose.material3.SheetValue.Hidden,
         )
