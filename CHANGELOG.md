@@ -9,11 +9,13 @@ Changes made in Art-ovv's fork before that point are documented in the README se
 
 ## v1.2.2 - 2026-11-28
 
-`versionCode` 12, `versionName` 1.2.2. Each APK carries an ABI suffix (arm64-v8a gets
-`120`, armeabi-v7a `121`); earlier releases shipped as `versionCode` 4600000000+ from the
-workflow run number, which is still newer than this tag, so a device holding such a build
-needs one uninstall before moving to tagged releases. Debug APKs install as updates from now
-on: they are signed with the release key and use the CI run number as their code.
+`versionCode` 10202000, `versionName` 1.2.2. Codes are now derived from the version name -
+`major*10000 + minor*100 + patch`, times 1000 - and the ABI split appends `2` (arm64-v8a) or
+`1` (armeabi-v7a). Debug builds are signed with the release key and use the same base plus
+their CI run number, so a new build installs over the previous one and a release installs over
+the debug builds of the version it replaces. The workflow run counter restarted at 1 with this
+fork (the v1.2.2 build was release run #5, i.e. `versionCode` 5), and the older v1.2.0/v1.2.1
+APKs carry codes 3-5, so every device updates onto this release.
 
 Image search now uploads the picture on the device side of the WebView and shares its cookie
 session, so Google shows the selection on the first page load and AI mode accepts it. The

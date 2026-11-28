@@ -41,6 +41,22 @@ jobs:
           fi
           echo "sha=$(git rev-list -n1 "refs/tags/${tag}")" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          # Version code from the tag, not from the workflow run counter (that restarted
+          # at 1 with this fork, so release #5 was v1.2.2). major*10000 + minor*100 +
+          # patch, times 1000: debug builds use the same base plus their CI run number
+          # (at most 999 per release), so this value always sits above the debug builds
+          # of the previous version and below those of the next one.
+          version_code=$(python3 -c '
+          import re, sys
+          name = sys.argv[1]
+          match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", name)
+          if not match:
+              sys.exit(f"tag {name} is not an x.y.z version")
+          major, minor, patch = (int(part) for part in match.groups())
+          print((major * 10000 + minor * 100 + patch) * 1000)
+          ' "${tag#v}")
+          echo "version_code=${version_code}" >> "$GITHUB_OUTPUT"
+          echo "version code: ${version_code}"
 
       - uses: actions/setup-java@v5
         with:
@@ -69,7 +85,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION_NAME: ${{ steps.ref.outputs.version }}
-          VERSION_CODE: ${{ github.run_number }}
+          VERSION_CODE: ${{ steps.ref.outputs.version_code }}
         run: |
           set -euo pipefail
           chmod +x gradlew

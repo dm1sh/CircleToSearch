@@ -38,7 +38,12 @@ android {
         // tag (see .github/workflows/release.yml). Defaults keep local builds stable.
         val versionNameOverride = providers.gradleProperty("versionNameOverride").orNull
         val versionCodeOverride = providers.gradleProperty("versionCodeOverride").orNull?.toIntOrNull()
-        versionCode = versionCodeOverride ?: 11
+        // Scheme: versionCode = major*10000 + minor*100 + patch, multiplied by 1000, so a
+        // release always outranks the debug builds of the version before it and CI can add
+        // its run number inside that thousand (1.2.2 -> 10202000, debug run 37 ->
+        // 10202037). The workflow run counter restarted at 1 with this fork and the earlier
+        // releases shipped codes 3/4/5, so any device installs these over the old ones.
+        versionCode = versionCodeOverride ?: 10202000
         versionName = versionNameOverride ?: "1.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
