@@ -57,6 +57,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -98,7 +99,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -172,6 +172,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebSettingsCompat
@@ -626,11 +627,12 @@ fun CircleToSearchScreen(
         )
     )
 
-    // The top bar (close + menu) belongs to the results browser only. While the results sheet
-    // is hidden the selection overlay shows no top bar at all.
+    // The results browser is open - true at the first frame of the sheet's expansion and
+    // false as soon as it is hidden again, however the sheet was moved.
     val resultsSheetOpen by androidx.compose.runtime.derivedStateOf {
-        scaffoldState.bottomSheetState.currentValue != androidx.compose.material3.SheetValue.Hidden ||
-            scaffoldState.bottomSheetState.targetValue != androidx.compose.material3.SheetValue.Hidden
+        val sheetValue = scaffoldState.bottomSheetState
+        sheetValue.currentValue != androidx.compose.material3.SheetValue.Hidden ||
+            sheetValue.targetValue != androidx.compose.material3.SheetValue.Hidden
     }
 
     val browserLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -1468,7 +1470,9 @@ fun CircleToSearchScreen(
             containerColor = Color.Transparent,
             sheetContainerColor = Color.Transparent,
             sheetContentColor = MaterialTheme.colorScheme.onSurface,
-            sheetDragHandle = { BottomSheetDefaults.DragHandle() },
+            // No empty drag-handle strip: the tabs row drags the sheet, so the browser
+            // can be pulled all the way up without a blank band above its tabs.
+            sheetDragHandle = null,
             sheetSwipeEnabled = true,
             sheetContent = {
                 // Bottom Sheet Content (Results)
@@ -1480,14 +1484,35 @@ fun CircleToSearchScreen(
                 ) {
                 Spacer(modifier = Modifier.height(16.dp))
                 
-                // Tabs - Polished UI
+                // Tabs - Polished UI. The row is also the sheet's handle: dragging it moves
+                // the browser, so no empty handle strip is needed above it.
                 ScrollableTabRow(
                     selectedTabIndex = searchEngines.indexOf(selectedEngine),
                     edgePadding = 16.dp,
                     containerColor = Color.Transparent,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     divider = {},
-                    indicator = {}
+                    indicator = {},
+                    modifier = Modifier.pointerInput(scaffoldState.bottomSheetState) {
+                        // Movement is accumulated per gesture and applied on release, so a
+                        // tap on a tab and a drag of the row stay clearly separate.
+                        var dragTotal = 0f
+                        val threshold = 56.dp.toPx()
+                        detectVerticalDragGestures(
+                            onDragStart = { dragTotal = 0f },
+                            onDragCancel = { dragTotal = 0f },
+                            onDragEnd = {
+                                when {
+                                    dragTotal > threshold ->
+                                        scope.launch { scaffoldState.bottomSheetState.partialExpand() }
+                                    dragTotal < -threshold ->
+                                        scope.launch { scaffoldState.bottomSheetState.expand() }
+                                }
+                                dragTotal = 0f
+                            },
+                            onVerticalDrag = { _, amount -> dragTotal += amount },
+                        )
+                    },
                 ) {
                     searchEngines.forEach { engine ->
                         val selected = selectedEngine == engine
@@ -1912,12 +1937,10 @@ fun CircleToSearchScreen(
                     }
                 }
 
-        // 4. Header (Top) - only over the results browser.
-        // While the sheet is open the bar is always on screen, so close and menu stay
-        // reachable whether the sheet is half or fully expanded.
-        val headerVisible = resultsSheetOpen
+        // 4. Header (Top) - part of the overlay, not of the results pane, so the sheet can
+        // never cover it. It belongs to the results browser: gone when no browser is open.
         androidx.compose.animation.AnimatedVisibility(
-            visible = headerVisible,
+            visible = resultsSheetOpen,
             enter = androidx.compose.animation.slideInVertically(
                 initialOffsetY = { -it }, // Commence au-dessus de l'écran (-100%)
                 animationSpec = tween(500, easing = androidx.compose.animation.core.FastOutSlowInEasing)
@@ -1930,12 +1953,11 @@ fun CircleToSearchScreen(
         ) {
             Row(
                 modifier = Modifier
-                    // Compact and pinned to the very top: the results sheet slides up
-                    // underneath it, so a tall bar with status-bar padding would be
-                    // swallowed by the sheet's rounded edge (and swallow the taps).
+                    // As it was before the browser existed: a plain row, kept below the
+                    // status bar, with no panel of its own, drawn above the sheet.
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .statusBarsPadding()
+                    .padding(top = 16.dp, start = 16.dp, end = 16.dp)
                     .align(Alignment.TopCenter),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1952,7 +1974,7 @@ fun CircleToSearchScreen(
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                if (resultsSheetOpen && selectedEngine.name == "Google") {
+                if (selectedEngine.name == "Google") {
                     val brush = androidx.compose.ui.graphics.Brush.linearGradient(
                         colors = listOf(
                             Color(0xFFE2E2E2), // Light gray
@@ -1965,7 +1987,7 @@ fun CircleToSearchScreen(
                             id = dm1sh.CircleToSearch.R.string.translate_by_google,
                         ),
                         modifier = Modifier.graphicsLayer(alpha = 0.99f),
-                        style = MaterialTheme.typography.titleMedium.copy(
+                        style = MaterialTheme.typography.headlineMedium.copy(
                             brush = brush,
                             fontWeight = FontWeight.Black,
                             letterSpacing = 0.5.sp
@@ -1975,7 +1997,7 @@ fun CircleToSearchScreen(
                     // Si c'est Bing, Yandex, etc., on garde le texte stylé d'origine
                     Text(
                         text = selectedEngine.name,
-                        style = MaterialTheme.typography.titleMedium.copy(
+                        style = MaterialTheme.typography.headlineMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
@@ -2131,7 +2153,7 @@ fun CircleToSearchScreen(
             }
         }
 
-        // 5. Main actions
+            // 5. Main actions
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = isUIVisible && !resultsSheetOpen,
@@ -2379,8 +2401,10 @@ fun CircleToSearchScreen(
                 }
             }
 
-            // Seamless Text Selection Overlay integration (Active when in copy mode)
-            if (copyTextManager != null) {
+            // Seamless Text Selection Overlay integration (Active when in copy mode).
+            // Hidden while the results browser is open: its own exit button duplicated the
+            // header's close button and its dim layer sat over the browser.
+            if (copyTextManager != null && !resultsSheetOpen) {
                 key(copyTextManager) {
                     AndroidView(
                         factory = {
