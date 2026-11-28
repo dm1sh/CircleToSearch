@@ -626,8 +626,10 @@ fun CircleToSearchScreen(
         )
     )
 
-    // Vertical movement accumulated while the tabs row is dragged.
+    // Vertical movement accumulated while the tabs row is dragged, and the distance that
+    // counts as a deliberate drag rather than a wobbling finger.
     var tabDragTotal by remember { mutableStateOf(0f) }
+    val tabDragThreshold = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
 
     // The results browser is open when its sheet is not hidden, or when a results URL is
     // already prepared and the sheet is on its way up. Tying the header to the sheet alone
@@ -1510,9 +1512,9 @@ fun CircleToSearchScreen(
                             onDragStarted = { tabDragTotal = 0f },
                             onDragStopped = { velocity ->
                                 when {
-                                    velocity < -300f || tabDragTotal < -56.dp.toPx() ->
+                                    velocity < -300f || tabDragTotal < -tabDragThreshold ->
                                         scope.launch { scaffoldState.bottomSheetState.expand() }
-                                    velocity > 300f || tabDragTotal > 56.dp.toPx() ->
+                                    velocity > 300f || tabDragTotal > tabDragThreshold ->
                                         scope.launch { scaffoldState.bottomSheetState.partialExpand() }
                                 }
                                 tabDragTotal = 0f
