@@ -11,6 +11,20 @@ Changes made in Art-ovv's fork before that point are documented in the README se
 
 ### Fixed
 
+- **Search engine tabs were off-centre with wide gaps.** They used `ScrollableTabRow`, which
+  gives every tab the same large minimum width and scrolls horizontally, so the pills sat
+  right-shifted with dead space between them. The row is now a centred `Row` of pills sized
+  to their own labels, and the sheet's top area (including the tabs) is a drag area: pulling
+  it down returns the browser to its peek height, pulling it up expands it, while taps still
+  switch tabs and horizontal drags are unaffected.
+- **"Double tap status bar" toast on every launch.** The app is usually opened as the default
+  assistant or through its icon, so the reminder was noise; it is gone.
+- **Accessibility prompt when the app is the default assistant.** As the assistant it already
+  gets the screen, so the red "Enable Accessibility" card no longer appears; the section is
+  reduced to an optional note about the status-bar double tap.
+- Camera mode and the camera card described Litterbox/Catbox, which are no longer used. They
+  now describe what actually happens: engines receive the photo directly, and only the
+  URL-based ones fall back to a host.
 - **Google results showed a broken image and AI mode said "the uploaded file expired".** The
   upload used its own HTTP session, so the WebView that opened the results page had no
   cookie tying it to the uploaded picture. Google answers the Lens upload with

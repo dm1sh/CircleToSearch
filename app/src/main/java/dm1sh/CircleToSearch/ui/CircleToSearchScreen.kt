@@ -57,7 +57,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -108,9 +107,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -172,7 +169,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.zIndex
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebSettingsCompat
@@ -627,12 +626,24 @@ fun CircleToSearchScreen(
         )
     )
 
-    // The results browser is open - true at the first frame of the sheet's expansion and
-    // false as soon as it is hidden again, however the sheet was moved.
+    // Vertical movement accumulated while the tabs row is dragged.
+    var tabDragTotal by remember { mutableStateOf(0f) }
+
+    // The results browser is open when its sheet is not hidden, or when a results URL is
+    // already prepared and the sheet is on its way up. Tying the header to the sheet alone
+    // made it flicker: a search sets the URL a frame before the sheet starts expanding.
     val resultsSheetOpen by androidx.compose.runtime.derivedStateOf {
         val sheetValue = scaffoldState.bottomSheetState
         sheetValue.currentValue != androidx.compose.material3.SheetValue.Hidden ||
-            sheetValue.targetValue != androidx.compose.material3.SheetValue.Hidden
+            sheetValue.targetValue != androidx.compose.material3.SheetValue.Hidden ||
+            searchUrl != null
+    }
+
+    // A hidden sheet closes the browser for good, so its URL must not keep it "open" again.
+    LaunchedEffect(scaffoldState) {
+        snapshotFlow { scaffoldState.bottomSheetState.currentValue }.collect { sheetValue ->
+            if (sheetValue == androidx.compose.material3.SheetValue.Hidden) searchUrl = null
+        }
     }
 
     val browserLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -1484,35 +1495,31 @@ fun CircleToSearchScreen(
                 ) {
                 Spacer(modifier = Modifier.height(16.dp))
                 
-                // Tabs - Polished UI. The row is also the sheet's handle: dragging it moves
-                // the browser, so no empty handle strip is needed above it.
-                ScrollableTabRow(
-                    selectedTabIndex = searchEngines.indexOf(selectedEngine),
-                    edgePadding = 16.dp,
-                    containerColor = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    divider = {},
-                    indicator = {},
-                    modifier = Modifier.pointerInput(scaffoldState.bottomSheetState) {
-                        // Movement is accumulated per gesture and applied on release, so a
-                        // tap on a tab and a drag of the row stay clearly separate.
-                        var dragTotal = 0f
-                        val threshold = 56.dp.toPx()
-                        detectVerticalDragGestures(
-                            onDragStart = { dragTotal = 0f },
-                            onDragCancel = { dragTotal = 0f },
-                            onDragEnd = {
+                // Tabs: plain pills centred in the row, sized to their own label. A TabRow
+                // would force every tab to a minimum width and scroll horizontally on
+                // ordinary screens, which left the pills off-centre with wide gaps.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        // Vertical drags here move the sheet between its two positions;
+                        // taps and horizontal drags still belong to the pills.
+                        .draggable(
+                            orientation = Orientation.Vertical,
+                            state = rememberDraggableState { delta -> tabDragTotal += delta },
+                            onDragStarted = { tabDragTotal = 0f },
+                            onDragStopped = { velocity ->
                                 when {
-                                    dragTotal > threshold ->
-                                        scope.launch { scaffoldState.bottomSheetState.partialExpand() }
-                                    dragTotal < -threshold ->
+                                    velocity < -300f || tabDragTotal < -56.dp.toPx() ->
                                         scope.launch { scaffoldState.bottomSheetState.expand() }
+                                    velocity > 300f || tabDragTotal > 56.dp.toPx() ->
+                                        scope.launch { scaffoldState.bottomSheetState.partialExpand() }
                                 }
-                                dragTotal = 0f
+                                tabDragTotal = 0f
                             },
-                            onVerticalDrag = { _, amount -> dragTotal += amount },
-                        )
-                    },
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     searchEngines.forEach { engine ->
                         val selected = selectedEngine == engine
@@ -1520,34 +1527,30 @@ fun CircleToSearchScreen(
                         val scale by transition.animateFloat(label = "Scale") { if (it) 1.05f else 1f }
                         val alpha by transition.animateFloat(label = "Alpha") { if (it) 1f else 0.7f }
 
-                        Tab(
-                            selected = selected,
-                            onClick = { selectedEngine = engine },
-                            modifier = Modifier.graphicsLayer { 
-                                scaleX = scale
-                                scaleY = scale
-                                this.alpha = alpha
-                            },
-                            text = {
-                                Text(
-                                    engine.name,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    modifier = Modifier
-                                        .background(
-                                            if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.5f),
-                                            RoundedCornerShape(16.dp)
-                                        )
-                                        .border(
-                                             width = 1.dp,
-                                             color = if(selected) MaterialTheme.colorScheme.primary.copy(alpha=0.5f) else Color.Transparent,
-                                             shape = RoundedCornerShape(16.dp)
-                                        )
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        Text(
+                            engine.name,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    this.alpha = alpha
+                                }
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.5f),
+                                    RoundedCornerShape(16.dp)
                                 )
-                            }
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha=0.5f) else Color.Transparent,
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { selectedEngine = engine }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                         )
                     }
                 }

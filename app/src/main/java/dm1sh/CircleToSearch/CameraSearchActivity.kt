@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -207,8 +208,12 @@ class CameraSearchActivity : ComponentActivity() {
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Text(
-                                        "Shutter sends the whole photo to Litterbox/Catbox or Google Lens for search",
+                                        "The photo goes straight to the search engine: Google Lens, " +
+                                            "TinEye and Yandex receive it directly. Bing needs a URL, " +
+                                            "so the picture is uploaded with the search (Yandex's copy " +
+                                            "first, uguu.se only if that fails).",
                                         color = Color.White,
+                                        textAlign = TextAlign.Center,
                                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                                     )
                                     Button(onClick = ::capturePhoto, enabled = !captureInProgress.value) {

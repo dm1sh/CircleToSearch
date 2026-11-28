@@ -81,7 +81,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        Toast.makeText(this, "Double tap status bar or use floating bubble to start.", Toast.LENGTH_LONG).show()
         setContent {
             CircleToSearchTheme {
                 Surface(
@@ -238,7 +237,7 @@ fun SetupScreen(onSettingsClick: () -> Unit, onOcrSettingsClick: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
-                            text = "Shutter searches the whole photo immediately via Litterbox/Catbox or Google Lens.",
+                            text = "Shutter sends the photo straight to the search engines; no third-party image host is used (only the URL-based engines fall back to one).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
                         )
@@ -248,14 +247,23 @@ fun SetupScreen(onSettingsClick: () -> Unit, onOcrSettingsClick: () -> Unit) {
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // 2. REQUIRED: Accessibility Service
-            Text(
-                text = "REQUIRED FOR SCREEN SEARCH (Camera search works without it):",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isAccessibilityEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                modifier = Modifier.align(Alignment.Start).padding(bottom = 8.dp)
-            )
-            
+            // 2. Accessibility Service. As the default assistant Android already hands this app
+            // the screen (that is where "use screen and app data" comes from), so the service
+            // is only needed for the status-bar trigger: no warning card in that case.
+            val assistantProvidesScreen = assistantState == AssistantActivationState.ACTIVE
+            if (!(assistantProvidesScreen && !isAccessibilityEnabled)) {
+                Text(
+                    text = if (assistantProvidesScreen) {
+                        "OPTIONAL: ACCESSIBILITY SERVICE (only for the status-bar double tap)"
+                    } else {
+                        "REQUIRED FOR SCREEN SEARCH (Camera search works without it):"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isAccessibilityEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.align(Alignment.Start).padding(bottom = 8.dp)
+                )
+            }
+
             if (isAccessibilityEnabled) {
                 // Granted State
                 Card(
@@ -290,6 +298,16 @@ fun SetupScreen(onSettingsClick: () -> Unit, onOcrSettingsClick: () -> Unit) {
                         }
                     }
                 }
+            } else if (assistantProvidesScreen) {
+                // The assistant path already captures the screen; the service would only add
+                // the status-bar gesture, so it is offered as a quiet, optional row.
+                Text(
+                    text = "Not needed as the default assistant - add it only if you want the " +
+                        "status-bar double tap as well.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Start)
+                )
             } else {
                  // Action Needed State
                 Card(
