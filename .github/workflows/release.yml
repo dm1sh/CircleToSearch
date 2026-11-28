@@ -139,8 +139,15 @@ jobs:
         run: |
           set -euo pipefail
           tag="$RELEASE_TAG"
-          gh release create "$tag" out/*.apk out/SHA256SUMS.txt \
-            --target "${{ steps.ref.outputs.sha }}" \
-            --title "CircleToSearch $tag" \
-            --generate-notes \
-            --verify-tag
+          # Re-running a release (e.g. after a bad version code, or a flaky upload) must not
+          # fail on the existing release: replace its assets instead.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "release $tag already exists, replacing its assets"
+            gh release upload "$tag" out/*.apk out/SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" out/*.apk out/SHA256SUMS.txt \
+              --target "${{ steps.ref.outputs.sha }}" \
+              --title "CircleToSearch $tag" \
+              --generate-notes \
+              --verify-tag
+          fi
