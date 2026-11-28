@@ -32,7 +32,11 @@ jobs:
         run: python3 scripts/static_checks.py
 
       - name: JVM unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+        # chmod: the wrapper's executable bit has been lost twice by tooling that rewrites
+        # the working tree; a missing bit is a checkout problem, not a build failure.
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest
 
   build-debug-apk:
     name: Build debug APK
@@ -50,7 +54,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Assemble debug
-        run: ./gradlew --no-daemon assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
 
       - name: Collect APKs and checksums
         run: |

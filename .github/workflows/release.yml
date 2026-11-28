@@ -72,6 +72,7 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          chmod +x gradlew
           ./gradlew --no-daemon \
             -PversionNameOverride="$VERSION_NAME" \
             -PversionCodeOverride="$VERSION_CODE" \
