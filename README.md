@@ -123,9 +123,12 @@ cd CircleToSearch
 ./gradlew assembleDebug
 ```
 
-Every push is built by GitHub Actions (`.github/workflows/ci.yml`): static checks,
-JVM unit tests, and two debug APKs uploaded as workflow artifacts. Tagging a commit
-(`git tag v1.2.1 && git push origin v1.2.1`) builds and signs a release APK with the keystore
+Every push is built by GitHub Actions (`.github/workflows/ci.yml`): static checks, JVM unit
+tests, and two debug APKs published as **separate artifacts** (`debug-apk-arm64-v8a-<sha>`
+and `debug-apk-armeabi-v7a-<sha>`), so either one can be downloaded on its own. Debug APKs
+are signed with the release key, so a new build installs over the previous one instead of
+requiring an uninstall. Tagging a commit
+(`git tag v1.2.2 && git push origin v1.2.2`) builds and signs a release APK with the keystore
 stored in the repository's Actions secrets (`ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), so local
 keystore files are never needed and never committed.
@@ -197,7 +200,8 @@ install test packages on the selected device:
 ## Credits and license
 
 Android package: `dm1sh.CircleToSearch` (namespace and applicationId), version name
-`1.2.1`, version code `10`.
+`1.2.2`, version code `12` (arm64-v8a) / `121` (armeabi-v7a) - the split APKs carry an ABI
+suffix so both can be installed over each other.
 
 This application is a derivative of two GPL-3.0 projects and keeps their licensing
 terms intact:

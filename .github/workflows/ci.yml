@@ -53,10 +53,37 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Restore signing keystore
+        # Debug builds are signed with the release key so a new build installs over the
+        # previous one. Without the secrets the build still runs, debug-signed, but such an
+        # APK replaces the installed app only after an uninstall.
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; debug APKs will be signed with a throwaway key and cannot update each other."
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+          test -s "$RUNNER_TEMP/debug.keystore"
+
       - name: Assemble debug
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/debug.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          # The run number is monotonic across the whole repository, so every build installs
+          # over the previous one: a debug build over an older debug build, a build over an
+          # installed release, and a release over a build. A tag-derived code (1.2.2 -> 12)
+          # would be a downgrade against the run-number codes already published.
+          ./gradlew --no-daemon \
+            -PversionCodeOverride="${{ github.run_number }}" \
+            -PversionNameOverride="1.2.2" \
+            assembleDebug
 
       - name: Collect APKs and checksums
         run: |
@@ -68,11 +95,44 @@ jobs:
             name=$(basename "$apk" .apk)
             cp "$apk" "out/circletosearch-debug-${short_sha}-${name#app-}.apk"
           done
+          shopt -s nullglob
+          apks=(out/*.apk)
+          [ ${#apks[@]} -gt 0 ] || { echo "::error::no debug APKs were produced"; exit 1; }
           (cd out && sha256sum ./*.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
-      - uses: actions/upload-artifact@v4
+      - name: Report the signing key
+        run: |
+          set -euo pipefail
+          if [ ! -s "${RUNNER_TEMP}/debug.keystore" ]; then
+            echo "::warning::debug APKs are debug-signed (no keystore in secrets); they will not install over each other."
+            exit 0
+          fi
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          for apk in out/*.apk; do
+            echo "== $apk"
+            "$apksigner" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)" || true
+            if "$apksigner" verify --print-certs "$apk" | grep -q "CN=Android Debug"; then
+              echo "::error::$apk is debug-signed, so it cannot update another build of this app"
+              exit 1
+            fi
+          done
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
         with:
-          name: debug-apk-${{ github.sha }}
-          path: out/
+          name: debug-apk-arm64-v8a-${{ github.sha }}
+          path: |
+            out/*arm64-v8a*.apk
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk-armeabi-v7a-${{ github.sha }}
+          path: |
+            out/*armeabi-v7a*.apk
+            out/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

@@ -38,8 +38,8 @@ android {
         // tag (see .github/workflows/release.yml). Defaults keep local builds stable.
         val versionNameOverride = providers.gradleProperty("versionNameOverride").orNull
         val versionCodeOverride = providers.gradleProperty("versionCodeOverride").orNull?.toIntOrNull()
-        versionCode = versionCodeOverride ?: 10
-        versionName = versionNameOverride ?: "1.2.1"
+        versionCode = versionCodeOverride ?: 11
+        versionName = versionNameOverride ?: "1.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -78,6 +78,11 @@ android {
         }
         
         getByName("debug") {
+            // Debug builds are signed with the release key when the keystore is configured
+            // (CI restores it from secrets), so consecutive debug builds update in place.
+            // Every runner generates its own ~/.android/debug.keystore otherwise, and an APK
+            // signed by a different key cannot be installed over the previous one.
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(
